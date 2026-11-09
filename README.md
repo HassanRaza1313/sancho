@@ -79,3 +79,7 @@ npm run build
 ## Credits
 
 Photos are by the photographers credited beside them, from [Unsplash](https://unsplash.com) and [Pexels](https://www.pexels.com). Weather by [Open-Meteo](https://open-meteo.com), whose free API is for non-commercial use, so commercial deployments need its paid plan.
+
+## Licence
+
+[MIT](LICENSE). Use it, change it and build on it, including commercially.
