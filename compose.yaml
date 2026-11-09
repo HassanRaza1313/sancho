@@ -1,0 +1,15 @@
+# docker compose up -d
+# Put HTTPS in front with any reverse proxy (Caddy, nginx, a cloud load balancer) and set TRUST_PROXY=1.
+services:
+  sancho:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:5180:5180"
+    volumes:
+      - sancho-data:/data
+    stop_grace_period: 30s # lets plans already in progress finish
+
+volumes:
+  sancho-data:

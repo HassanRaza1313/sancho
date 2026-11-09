@@ -1,0 +1,355 @@
+import type { Alternative, Day, Hotel, Item, Op, TransportOption, Trip } from "./types.ts";
+
+export type Issue = {
+  severity: "error" | "warning" | "info";
+  message: string;
+  dayId?: string;
+  itemId?: string;
+};
+
+export type Change = {
+  costDelta: number;
+  moved: { id: string; title: string; byMin: number }[];
+  freedMin: number;
+  summary: string;
+  startsAt?: string;
+};
+
+export const toMin = (t: string) => {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + m;
+};
+export const toTime = (min: number) =>
+  `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+export const endMin = (i: { start: string; durationMin: number }) => toMin(i.start) + i.durationMin;
+
+type Point = { lat: number; lng: number };
+
+/** shortcut: straight-line estimate for instant swaps, use a routing API call when a swap needs street-accurate time. */
+export function estimateTravelMin(a: Point, b: Point) {
+  const rad = Math.PI / 180;
+  const h =
+    Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
+  const km = 2 * 6371 * Math.asin(Math.sqrt(h)) * 1.3; // streets are not straight
+  return km <= 1.2 ? Math.ceil((km / 5) * 60) : Math.ceil(10 + (km / 20) * 60); // walk, else wait plus transit
+}
+
+export const selectedHotel = (s: Trip["stays"][number]) => s.options.find((o) => o.id === s.selectedId) ?? s.options[0];
+export const selectedOption = (l: Trip["legs"][number]) => l.options.find((o) => o.id === l.selectedId) ?? l.options[0];
+
+const nights = (s: { checkIn: string; checkOut: string }) =>
+  Math.round((Date.parse(s.checkOut) - Date.parse(s.checkIn)) / 86_400_000);
+
+export function totals(trip: Trip) {
+  const transport = trip.legs.reduce((sum, l) => sum + selectedOption(l).price, 0);
+  const stays = trip.stays.reduce((sum, s) => sum + selectedHotel(s).nightly * nights(s), 0);
+  const items = trip.days.flatMap((d) => d.items);
+  const sum = (kind: Item["kind"]) => items.filter((i) => i.kind === kind).reduce((n, i) => n + i.cost, 0);
+  const food = sum("meal");
+  const activities = sum("activity");
+  const local = sum("transfer");
+  return { transport, stays, food, activities, local, total: transport + stays + food + activities + local };
+}
+
+/** First stop to last, meals included. */
+const PACE_HOURS = { relaxed: 10, balanced: 12, packed: 14 };
+
+export function audit(trip: Trip): Issue[] {
+  const issues: Issue[] = [];
+  const { total } = totals(trip);
+  if (total > trip.budget) {
+    issues.push({
+      severity: "error",
+      message: `${money(total - trip.budget, trip.currency)} over budget`,
+    });
+  }
+
+  trip.days.forEach((day, dayIndex) => {
+    const items = day.items;
+    items.forEach((item, i) => {
+      const at = { dayId: day.id, itemId: item.id };
+      const prev = items[i - 1];
+      if (prev && toMin(item.start) < endMin(prev) + item.travelMin) {
+        issues.push({ severity: "error", ...at, message: `Not enough time to reach ${item.title} from ${prev.title}` });
+      }
+      if (item.openFrom && toMin(item.start) < toMin(item.openFrom)) {
+        issues.push({ severity: "error", ...at, message: `${item.title} opens at ${item.openFrom}` });
+      }
+      if (item.openTo && endMin(item) > toMin(item.openTo)) {
+        issues.push({ severity: "error", ...at, message: `${item.title} closes at ${item.openTo}` });
+      }
+      if (item.kind === "meal" && trip.prefs.dietary.length) {
+        const served = (item.dietary ?? []).map((d) => d.toLowerCase());
+        const missing = trip.prefs.dietary.filter((d) => !served.includes(d.toLowerCase()));
+        if (missing.length) {
+          issues.push({ severity: "warning", ...at, message: `${item.title} is not confirmed ${missing.join(", ")}` });
+        }
+      }
+      if ((item.kind === "activity" || item.kind === "meal") && !item.sourceUrl && !trip.sample) {
+        issues.push({ severity: "info", ...at, message: `${item.title} has no source yet` });
+      }
+    });
+
+    if (!items.length) return;
+    const first = toMin(items[0].start);
+    const last = endMin(items[items.length - 1]);
+    const meals = items.filter((i) => i.kind === "meal").map((i) => i.meal);
+    if (first <= 12 * 60 && last >= 14 * 60 && !meals.includes("lunch")) {
+      issues.push({ severity: "warning", dayId: day.id, message: `No lunch planned on ${day.title}` });
+    }
+    if (first <= 19 * 60 && last >= 21 * 60 && !meals.includes("dinner")) {
+      issues.push({ severity: "warning", dayId: day.id, message: `No dinner planned on ${day.title}` });
+    }
+    if ((last - first) / 60 > PACE_HOURS[trip.prefs.pace]) {
+      issues.push({ severity: "warning", dayId: day.id, message: `${day.title} is long for a ${trip.prefs.pace} pace` });
+    }
+    if (trip.party.children > 0 && last > 21 * 60) {
+      issues.push({ severity: "warning", dayId: day.id, message: `${day.title} runs late for children` });
+    }
+
+    for (const leg of trip.legs) {
+      const option = selectedOption(leg);
+      const homeward = trip.legs.length > 1 && leg === trip.legs.at(-1);
+      if (!homeward && option.arrive.slice(0, 10) === day.date && first < toMin(option.arrive.slice(11))) {
+        issues.push({ severity: "error", dayId: day.id, message: `${day.title} starts before you arrive` });
+      }
+      if (option.depart.slice(0, 10) === day.date && dayIndex > 0) {
+        const buffer = option.mode === "flight" ? 150 : 45;
+        if (last + buffer > toMin(option.depart.slice(11))) {
+          issues.push({ severity: "error", dayId: day.id, message: `${day.title} ends too close to your departure` });
+        }
+      }
+    }
+  });
+  return issues;
+}
+
+export const daysUntil = (date: string, from = new Date()) =>
+  Math.ceil((Date.parse(`${date}T00:00`) - from.getTime()) / 86_400_000);
+
+export function money(amount: number, currency: string) {
+  return new Intl.NumberFormat("en", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
+}
+
+const updateDay = (trip: Trip, day: Day): Trip => ({
+  ...trip,
+  days: trip.days.map((d) => (d.id === day.id ? day : d)),
+});
+
+function describe(trip: Trip, title: string, costDelta: number, moved: Change["moved"], freedMin: number) {
+  const parts = [title];
+  if (costDelta) parts.push(`${costDelta > 0 ? "+" : "-"}${money(Math.abs(costDelta), trip.currency)}`);
+  if (moved.length) parts.push(`${moved.length} ${moved.length === 1 ? "stop" : "stops"} moved`);
+  else parts.push("nothing else moved");
+  if (freedMin > 0) parts.push(`${freedMin} min freed`);
+  return parts.join(" · ");
+}
+
+/** Puts `next` in the slot at `index` and pushes later stops only as far as the new timing forces. */
+function fitInSlot(trip: Trip, day: Day, index: number, next: Item, label: string) {
+  const items = day.items.map((i) => ({ ...i }));
+  const old = items[index];
+  const prev = items[index - 1];
+  const from = prev ?? selectedHotelFor(trip, day.date);
+  const travelMin = from ? estimateTravelMin(from, next) : next.travelMin;
+  let start = toMin(old.start);
+  if (prev) start = Math.max(start, endMin(prev) + travelMin);
+  if (next.openFrom) start = Math.max(start, toMin(next.openFrom));
+  items[index] = { ...next, start: toTime(start), travelMin };
+
+  const after = items[index + 1];
+  if (after) after.travelMin = estimateTravelMin(next, after);
+
+  const moved: Change["moved"] = [];
+  let cursor = endMin(items[index]);
+  for (let i = index + 1; i < items.length; i++) {
+    const item = items[i];
+    const earliest = cursor + item.travelMin;
+    if (toMin(item.start) >= earliest || item.fixed) break; // slack absorbed it, or audit flags the clash
+    moved.push({ id: item.id, title: item.title, byMin: earliest - toMin(item.start) });
+    item.start = toTime(earliest);
+    cursor = endMin(item);
+  }
+
+  const costDelta = next.cost - old.cost;
+  const freedMin = after ? Math.max(0, toMin(after.start) - endMin(items[index]) - after.travelMin) : 0;
+  const change: Change = {
+    costDelta,
+    moved,
+    freedMin: moved.length ? 0 : freedMin,
+    summary: describe(trip, label, costDelta, moved, moved.length ? 0 : freedMin),
+    startsAt: items[index].start === old.start ? undefined : items[index].start,
+  };
+  return { trip: updateDay(trip, { ...day, items }), change };
+}
+
+function selectedHotelFor(trip: Trip, date: string): Hotel | undefined {
+  const stay = trip.stays.find((s) => s.checkIn <= date && date < s.checkOut);
+  return stay && selectedHotel(stay);
+}
+
+const withoutAlternatives = ({ alternatives: _dropped, ...place }: Item): Alternative => place;
+
+function locate(trip: Trip, dayId: string, itemId: string) {
+  const day = trip.days.find((d) => d.id === dayId);
+  const index = day?.items.findIndex((i) => i.id === itemId) ?? -1;
+  if (!day || index < 0) throw new Error(`No item ${itemId} on day ${dayId}`);
+  return { day, index, item: day.items[index] };
+}
+
+/** Swaps a stop for one of its alternatives. The old stop stays offered, so every swap can be reversed. */
+export function swapItem(trip: Trip, dayId: string, itemId: string, altId: string) {
+  const { day, index, item } = locate(trip, dayId, itemId);
+  const alt = item.alternatives.find((a) => a.id === altId);
+  if (!alt) throw new Error(`No alternative ${altId} on ${itemId}`);
+  const others = item.alternatives.filter((a) => a.id !== altId);
+  const next: Item = { ...alt, alternatives: [withoutAlternatives(item), ...others] };
+  return fitInSlot(trip, day, index, next, `${item.title} → ${alt.title}`);
+}
+
+/** Adds freshly found options to a stop without changing the plan. */
+export function addAlternatives(trip: Trip, dayId: string, itemId: string, found: Alternative[]) {
+  const { day, item } = locate(trip, dayId, itemId);
+  const items = day.items.map((i) => (i.id === item.id ? { ...i, alternatives: [...found, ...i.alternatives] } : i));
+  return updateDay(trip, { ...day, items });
+}
+
+export function removeItem(trip: Trip, dayId: string, itemId: string) {
+  const { day, index, item } = locate(trip, dayId, itemId);
+  const items = day.items.filter((i) => i.id !== itemId).map((i) => ({ ...i }));
+  const after = items[index];
+  const prev = items[index - 1];
+  if (after && prev) after.travelMin = estimateTravelMin(prev, after);
+  const change: Change = { costDelta: -item.cost, moved: [], freedMin: item.durationMin, summary: "" };
+  change.summary = describe(trip, `Removed ${item.title}`, change.costDelta, [], item.durationMin);
+  return { trip: updateDay(trip, { ...day, items }), change };
+}
+
+export function selectHotel(trip: Trip, stayId: string, optionId: string) {
+  const stay = trip.stays.find((s) => s.id === stayId);
+  const option = stay?.options.find((o) => o.id === optionId);
+  if (!stay || !option) throw new Error(`No hotel ${optionId} in ${stayId}`);
+  const costDelta = (option.nightly - selectedHotel(stay).nightly) * nights(stay);
+  const updated: Trip = {
+    ...trip,
+    stays: trip.stays.map((s) => (s.id === stayId ? { ...s, selectedId: optionId } : s)),
+    days: trip.days.map((d) => {
+      if (d.date < stay.checkIn || d.date >= stay.checkOut || !d.items.length) return d;
+      const [first, ...rest] = d.items;
+      return { ...d, items: [{ ...first, travelMin: estimateTravelMin(option, first) }, ...rest] };
+    }),
+  };
+  const change: Change = { costDelta, moved: [], freedMin: 0, summary: "" };
+  change.summary = describe(trip, `Staying at ${option.name}`, costDelta, [], 0);
+  return { trip: updated, change };
+}
+
+export function selectTransport(trip: Trip, legId: string, optionId: string) {
+  const leg = trip.legs.find((l) => l.id === legId);
+  const option = leg?.options.find((o) => o.id === optionId);
+  if (!leg || !option) throw new Error(`No option ${optionId} on ${legId}`);
+  const costDelta = option.price - selectedOption(leg).price;
+  const updated: Trip = {
+    ...trip,
+    legs: trip.legs.map((l) => (l.id === legId ? { ...l, selectedId: optionId } : l)),
+  };
+  const change: Change = { costDelta, moved: [], freedMin: 0, summary: "" };
+  change.summary = describe(trip, `${option.carrier} ${option.mode} selected`, costDelta, [], 0);
+  return { trip: updated, change };
+}
+
+/** Plain-language list of what a chat-driven replan changed, so it is never a silent rewrite. */
+export function diffTrips(before: Trip, after: Trip) {
+  const changes: string[] = [];
+  const delta = totals(after).total - totals(before).total;
+  for (const day of after.days) {
+    const old = before.days.find((d) => d.date === day.date);
+    if (!old) {
+      changes.push(`Added ${day.title}`);
+      continue;
+    }
+    for (const item of day.items) {
+      const was = old.items.find((i) => i.id === item.id);
+      if (!was) changes.push(`Added ${item.title}`);
+      else if (was.start !== item.start) changes.push(`${item.title} now at ${item.start}`);
+    }
+    for (const item of old.items) {
+      if (!day.items.some((i) => i.id === item.id)) changes.push(`Removed ${item.title}`);
+    }
+  }
+  if (delta) changes.push(`Total ${delta > 0 ? "up" : "down"} ${money(Math.abs(delta), after.currency)}`);
+  return changes;
+}
+
+export type BookingStep = {
+  id: string;
+  title: string;
+  detail: string;
+  cost: number;
+  url: string;
+  basis: "quote" | "estimate";
+};
+
+/** Bookings in the order a seasoned agent would make them: fares move fastest, then rooms, then tickets. */
+export function bookingSteps(trip: Trip): BookingStep[] {
+  const transport = (o: TransportOption, from: string, to: string) =>
+    o.bookUrl ??
+    `https://www.google.com/travel/flights?q=${encodeURIComponent(`${o.mode} ${from} to ${to} ${o.depart.slice(0, 10)}`)}`;
+
+  return [
+    ...trip.legs.map((l) => {
+      const o = selectedOption(l);
+      return {
+        id: l.id,
+        title: `${l.from} → ${l.to}`,
+        detail: `${o.carrier}, ${o.depart.slice(0, 10)}`,
+        cost: o.price,
+        url: transport(o, l.from, l.to),
+        basis: o.priceBasis,
+      };
+    }),
+    ...trip.stays.map((s) => {
+      const h = selectedHotel(s);
+      return {
+        id: s.id,
+        title: h.name,
+        detail: `${s.checkIn} to ${s.checkOut}`,
+        cost: h.nightly * nights(s),
+        url: h.bookUrl ?? `https://www.booking.com/searchresults.html?ss=${encodeURIComponent(h.name)}`,
+        basis: h.priceBasis,
+      };
+    }),
+    ...trip.days.flatMap((d) =>
+      d.items
+        .filter((i) => i.kind === "activity" && (i.fixed || i.bookUrl))
+        .map((i) => ({
+          id: i.id,
+          title: i.title,
+          detail: `${d.date} at ${i.start}`,
+          cost: i.cost,
+          url: i.bookUrl ?? i.sourceUrl ?? `https://www.google.com/search?q=${encodeURIComponent(`${i.title} tickets`)}`,
+          basis: i.priceBasis,
+        })),
+    ),
+  ];
+}
+
+/** One entry point for every edit, shared by the browser (instant feedback) and the server (the source of truth). */
+export function applyOp(trip: Trip, op: Op): { trip: Trip; change: Change | null } {
+  switch (op.op) {
+    case "swap":
+      return swapItem(trip, op.dayId, op.itemId, op.altId);
+    case "remove":
+      return removeItem(trip, op.dayId, op.itemId);
+    case "hotel":
+      return selectHotel(trip, op.stayId, op.optionId);
+    case "transport":
+      return selectTransport(trip, op.legId, op.optionId);
+    case "booked": {
+      if (!bookingSteps(trip).some((s) => s.id === op.id)) throw new Error(`No booking step ${op.id}`);
+      const booked = op.done ? [...new Set([...trip.booked, op.id])] : trip.booked.filter((b) => b !== op.id);
+      return { trip: { ...trip, booked }, change: null };
+    }
+  }
+}

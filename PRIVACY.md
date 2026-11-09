@@ -1,0 +1,41 @@
+# Privacy
+
+Sancho is built to know as little about travellers as possible. If you run Sancho for others, you are the data controller; this page describes what the software does so you can write your own notice.
+
+## What is collected
+
+- **What travellers type**: destination, dates, party size, budget, trip style and, if they mention it, diet. Diet can reveal religion or health, which the GDPR treats as special-category data, so it is only used to plan meals and never for anything else.
+- **The trips Sancho builds.**
+- **A random session cookie.** It is the only cookie, it's strictly necessary, and it holds no personal data, so no cookie banner is needed.
+
+Sancho never asks for a name, email, phone number, account or payment details.
+
+## Where it goes
+
+To plan a trip, the relevant parts are sent to:
+
+| Processor | Purpose | What it receives |
+| --- | --- | --- |
+| Anthropic | Planning and conversation | The conversation and trip |
+| SerpApi | Flight and hotel prices | Airports, dates, party size, city |
+| Geoapify | Places and travel times | Place names and coordinates |
+| Open-Meteo | Weather | Coordinates and dates |
+| Frankfurter | Exchange rates | Currency codes |
+| Unsplash, Pexels | Photos | Place names. Photos load directly from them, so they see the visitor's IP address |
+
+No analytics, advertising or tracking services are used.
+
+## How long it's kept
+
+- **Conversations:** deleted after 30 days without activity.
+- **Trips:** deleted 30 days after the trip ends, or 30 days after creation if that's later.
+- **Cached searches:** fares after 6 hours, photos after 30 days.
+- **Planning progress events:** deleted a day after the job finishes.
+
+Everything is encrypted at rest with AES-256-GCM.
+
+## Traveller controls
+
+- **Delete trip** erases a trip and its history immediately.
+- **Privacy, then "Erase everything about me"** deletes the session, the conversation and every trip it made, and clears the cookie.
+- Anyone with a trip's link can view it, but only its creator can change or delete it.
