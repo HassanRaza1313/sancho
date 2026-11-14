@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyOp, audit, bookingSteps, diffTrips, removeItem, selectHotel, swapItem, toMin, totals } from "./engine.ts";
+import { applyOp, audit, bookingSteps, diffTrips, promoteVersion, removeItem, route, selectHotel, stats, swapItem, toMin, totals, withAffiliate } from "./engine.ts";
 import { sampleTrip as trip } from "./sampleTrip.ts";
 import type { Trip } from "./types.ts";
 
@@ -108,11 +108,71 @@ test("replans are described in plain language", () => {
   assert.ok(changes.some((c) => c.startsWith("Total down")));
 });
 
-test("booking checklist puts fares first and every step has a link", () => {
+test("the booking list runs from leaving home to getting back, and every step has a link", () => {
   const steps = bookingSteps(trip);
-  assert.equal(steps[0].id, "leg-out");
-  assert.equal(steps[2].id, "stay-1");
+  assert.deepEqual(steps.map((s) => s.id), ["leg-out", "stay-1", "d2-monastery", "d3-pena", "leg-back"]);
   assert.ok(steps.every((s) => s.url.startsWith("https://")));
+  assert.match(steps[1].url, /checkin=2027-04-16/);
+});
+
+test("affiliate ids tag only their own partner's links", () => {
+  const ids = { booking: "123", agoda: "456" };
+  assert.match(withAffiliate("https://www.booking.com/hotel/pt/x.html", ids), /aid=123/);
+  assert.match(withAffiliate("https://www.agoda.com/x?y=1", ids), /y=1&cid=456/);
+  assert.equal(withAffiliate("https://evilbooking.com/x", ids), "https://evilbooking.com/x");
+  assert.ok(bookingSteps(trip, ids).find((s) => s.id === "stay-1")!.url.includes("aid=123"));
+});
+
+test("a stop overlapping a journey between cities is caught", () => {
+  const t = clone(trip);
+  t.legs.splice(1, 0, {
+    id: "leg-mid", from: "Lisbon", to: "Sintra", selectedId: "m",
+    options: [{ id: "m", mode: "train", carrier: "CP", travelClass: "2nd", depart: "2027-04-18T12:00", arrive: "2027-04-18T13:00", stops: 0, price: 10, priceBasis: "estimate", why: "" }],
+  });
+  const flagged = audit(t).filter((i) => i.severity === "error").map((i) => i.itemId);
+  assert.ok(flagged.includes("d3-pena")); // 10:30 to 13:00 runs into the 11:15 cut-off
+  assert.ok(!flagged.includes("d3-lunch")); // starts after the train arrives
+  assert.ok(!flagged.includes("d3-train")); // ends before the margin starts
+});
+
+test("a night with no bed is flagged", () => {
+  const t = clone(trip);
+  t.stays[0].checkOut = "2027-04-18";
+  assert.ok(audit(t).some((i) => i.message.includes("Nowhere to sleep on the night of 2027-04-18")));
+});
+
+test("moving a stop to another day slots it in by time and the source day closes up", () => {
+  const { trip: next, change } = applyOp(trip, { op: "move", dayId: "day-1", itemId: "d1-fado", toDayId: "day-4" });
+  assert.ok(!next.days[0].items.some((i) => i.id === "d1-fado"));
+  const day4 = next.days[3].items.map((i) => i.id);
+  assert.equal(day4.at(-1), "d1-fado");
+  assert.ok(change?.summary.includes("moved to"));
+  assert.ok(audit(next).some((i) => i.itemId === "d1-fado")); // 17:30 is after the airport transfer: flagged, not hidden
+});
+
+test("pins mark must-sees without touching anything else", () => {
+  const { trip: next } = applyOp(trip, { op: "pin", dayId: "day-3", itemId: "d3-pena", pinned: true });
+  assert.equal(next.days[2].items[1].pinned, true);
+  assert.equal(applyOp(next, { op: "pin", dayId: "day-3", itemId: "d3-pena", pinned: false }).trip.days[2].items[1].pinned, undefined);
+});
+
+test("promoting a version swaps the plans but keeps the shared link on the main one", () => {
+  const main = { ...clone(trip), id: "main" };
+  const alt = { ...selectHotel(main, "stay-1", "h3").trip, id: "alt", versionOf: "main", label: "Cheaper" };
+  const [newMain, newAlt] = promoteVersion(main, alt);
+  assert.equal(newMain.id, "main");
+  assert.equal(newMain.versionOf, undefined);
+  assert.equal(newMain.stays[0].selectedId, "h3");
+  assert.equal(newAlt.versionOf, "main");
+  assert.equal(newAlt.stays[0].selectedId, "h1");
+  assert.equal(newAlt.label, "First plan");
+});
+
+test("stats sum up a version for comparing", () => {
+  const s = stats(trip);
+  assert.equal(s.total, totals(trip).total);
+  assert.deepEqual(route(trip), [{ stayId: "stay-1", city: "Lisbon", nights: 3 }]);
+  assert.ok(s.transitHours > 0 && s.longestDayHours > 0);
 });
 
 test("every edit goes through one entry point, and unknown targets are refused", () => {

@@ -1,4 +1,4 @@
-import { LoaderCircle, Trash2, X } from "lucide-react";
+import { LoaderCircle, Pin, PinOff, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { money, swapItem } from "../shared/engine.ts";
 import type { Day, Item, Trip } from "../shared/types.ts";
@@ -15,6 +15,8 @@ export function SwapSheet(props: {
   onChoose: (altId: string) => void;
   onFound: (trip: Trip, undoable: number) => void;
   onRemove: () => void;
+  onPin: (pinned: boolean) => void;
+  onMove: (toDayId: string) => void;
 }) {
   const { trip, day, item } = props;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -108,7 +110,22 @@ export function SwapSheet(props: {
         {error && <p className="stop-issue stop-issue-error" role="alert">{error}</p>}
       </form>
 
-      <button className="button button-danger" onClick={props.onRemove}><Trash2 aria-hidden /> Remove this stop</button>
+      <div className="sheet-more">
+        <button className="button button-quiet" onClick={() => props.onPin(!item.pinned)} aria-pressed={Boolean(item.pinned)}>
+          {item.pinned ? <><PinOff aria-hidden /> Not a must-see</> : <><Pin aria-hidden /> Must-see</>}
+        </button>
+        {trip.days.length > 1 && (
+          <label className="move">
+            <span>Move to</span>
+            <select value="" onChange={(e) => e.target.value && props.onMove(e.target.value)}>
+              <option value="">Another day…</option>
+              {trip.days.filter((d) => d.id !== day.id).map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+            </select>
+          </label>
+        )}
+        <button className="button button-danger" onClick={props.onRemove}><Trash2 aria-hidden /> Remove this stop</button>
+      </div>
+      <p className="sheet-note">Must-sees stay in every new version and idea I plan for you.</p>
     </dialog>
   );
 }

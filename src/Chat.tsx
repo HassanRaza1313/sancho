@@ -1,6 +1,7 @@
 import { ArrowRight, ArrowUp, LoaderCircle, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Question } from "../shared/types.ts";
+import { site } from "./api.ts";
 import { Picture } from "./Picture.tsx";
 import { Privacy } from "./Privacy.tsx";
 
@@ -32,7 +33,7 @@ export function Welcome(props: { onSend: (m: string) => void; onSample: () => vo
   return (
     <main className="welcome">
       <div className="welcome-intro">
-        <p className="brand">Sancho</p>
+        <p className="brand">{site.brand.name}</p>
         <h1>Where do you want to wake up next?</h1>
         {props.live ? (
           <form className="welcome-form" onSubmit={submit}>
@@ -50,7 +51,7 @@ export function Welcome(props: { onSend: (m: string) => void; onSample: () => vo
         ) : (
           <button className="button button-sun" onClick={props.onSample}>See a finished trip <ArrowRight aria-hidden /></button>
         )}
-        <p className="welcome-lead">I'm Sancho, your AI travel buddy. Tell me what you're dreaming of and I'll plan every day of it. No sign-up, and you book only when you're ready.</p>
+        <p className="welcome-lead">I'm {site.brand.name}, your AI travel buddy. Tell me what you're dreaming of and I'll plan every day of it. No sign-up, and you book only when you're ready.</p>
       </div>
 
       <section aria-label="Or start with a feeling">
@@ -163,7 +164,7 @@ export function Chat(props: {
   return (
     <aside className="rail">
       <header className="rail-head">
-        <span className="brand">Sancho</span>
+        <span className="brand">{site.brand.name}</span>
         <button className="new-trip" disabled={props.busy} onClick={props.onNew}><Plus aria-hidden /> New trip</button>
       </header>
       <div className="thread" role="log" aria-live="polite">
@@ -187,14 +188,14 @@ export function Chat(props: {
         <div ref={end} />
       </div>
       <form className="composer" onSubmit={submit}>
-        <label className="sr-only" htmlFor="message">Message Sancho</label>
+        <label className="sr-only" htmlFor="message">Message {site.brand.name}</label>
         <input
           id="message"
           value={text}
           maxLength={2000}
           autoComplete="off"
           disabled={!props.live || props.readOnly}
-          placeholder={props.readOnly ? "Make this trip yours to ask for changes" : !props.live ? "Chat is off in this demo" : props.hasTrip ? "Ask Sancho: make it cheaper, add a beach day…" : "Tell Sancho more"}
+          placeholder={props.readOnly ? "Make this trip yours to ask for changes" : !props.live ? "Chat is off in this demo" : props.hasTrip ? `Ask ${site.brand.name}: make it cheaper, add a beach day…` : `Tell ${site.brand.name} more`}
           onChange={(e) => setText(e.target.value)}
         />
         <button aria-label="Send" disabled={props.busy || !text.trim()}>

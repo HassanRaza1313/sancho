@@ -31,6 +31,7 @@ const Place = z.object({
   lat: z.number(),
   lng: z.number(),
   fixed: z.boolean().optional().describe("True for timed tickets that cannot move"),
+  pinned: z.boolean().optional().describe("True for a must-see the traveller asked for. Keep it in every revision"),
   openFrom: time.optional(),
   openTo: time.optional(),
   dietary: z.array(z.string()).optional().describe("Diets this restaurant serves, e.g. vegetarian, halal"),
@@ -98,6 +99,7 @@ const Stay = z.object({
 const Day = z.object({
   id: z.string(),
   date,
+  city: z.string().optional().describe("Where the traveller sleeps that night, or where they end up on a travel day"),
   title: z.string(),
   weather: z.string().optional(),
   items: z.array(Item),
@@ -146,12 +148,26 @@ export const TripBody = z.object({
   days: z.array(Day).min(1),
 });
 
+/** A short looping video of a place, linked from Pexels like the photos. */
+export const Clip = z.object({
+  sd: webUrl,
+  hd: webUrl,
+  poster: webUrl,
+  credit: z.string(),
+  creditUrl: webUrl,
+});
+export type Clip = z.infer<typeof Clip>;
+
 export const Trip = TripBody.extend({
   id: z.string(),
   sample: z.boolean().optional(),
   booked: z.array(z.string()).default([]),
   photos: z.record(z.string(), Photo).default({}),
+  clips: z.record(z.string(), Clip).default({}),
   pricedAt: z.iso.datetime().optional(),
+  /** Versions: an alternative plan points back at the main one, whose link never changes. */
+  label: z.string().max(60).optional(),
+  versionOf: z.string().optional(),
 });
 
 export type Item = z.infer<typeof Item>;
@@ -178,6 +194,7 @@ export type ChatEvent =
   | { type: "destination"; name: string; photo: Photo | null }
   | { type: "status"; text: string }
   | { type: "trip"; trip: Trip; undoable: number }
+  | { type: "version"; trip: Trip }
   | { type: "error"; text: string }
   | { type: "done" };
 
@@ -188,5 +205,7 @@ export const Op = z.discriminatedUnion("op", [
   z.object({ op: z.literal("hotel"), stayId: z.string(), optionId: z.string() }),
   z.object({ op: z.literal("transport"), legId: z.string(), optionId: z.string() }),
   z.object({ op: z.literal("booked"), id: z.string(), done: z.boolean() }),
+  z.object({ op: z.literal("pin"), dayId: z.string(), itemId: z.string(), pinned: z.boolean() }),
+  z.object({ op: z.literal("move"), dayId: z.string(), itemId: z.string(), toDayId: z.string() }),
 ]);
 export type Op = z.infer<typeof Op>;

@@ -21,7 +21,7 @@ To plan a trip, the relevant parts are sent to:
 | Geoapify | Places and travel times | Place names and coordinates |
 | Open-Meteo | Weather | Coordinates and dates |
 | Frankfurter | Exchange rates | Currency codes |
-| Unsplash, Pexels | Photos | Place names. Photos load directly from them, so they see the visitor's IP address |
+| Unsplash, Pexels | Photos and trailer video clips | Place names. Photos and clips load directly from them, so they see the visitor's IP address. Clips only load when the traveller opens the trailer, and never with Save-Data or reduced motion on |
 
 No analytics, advertising or tracking services are used.
 

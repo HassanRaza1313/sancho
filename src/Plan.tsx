@@ -1,19 +1,24 @@
-import { AlertTriangle, CalendarClock, Check, CheckCircle2, CloudSun, Copy, ExternalLink, Send, Star, Trash2, Undo2 } from "lucide-react";
+import { AlertTriangle, BedDouble, CalendarClock, Check, CheckCircle2, CloudSun, Copy, ExternalLink, Pin, Plane, Play, Send, Star, Ticket, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   audit,
   bookingSteps,
+  cityOf,
   daysUntil,
   money,
   selectHotel,
+  route,
   selectTransport,
   totals,
   type Change,
   type Issue,
 } from "../shared/engine.ts";
 import type { Day, Item, Op, Photo, Trip } from "../shared/types.ts";
+import { site } from "./api.ts";
 import { Credit, Picture } from "./Picture.tsx";
 import { SwapSheet } from "./SwapSheet.tsx";
+import { Trailer } from "./Trailer.tsx";
+import { CompareSheet, IdeaSheet, VersionBar } from "./Versions.tsx";
 
 export type PlanTab = "itinerary" | "stays" | "transport" | "book";
 
@@ -27,7 +32,7 @@ const TABS: { id: PlanTab; label: string }[] = [
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const dayName = (date: string) => new Date(`${date}T12:00`).toLocaleDateString("en", { weekday: "short", day: "numeric", month: "short" });
 const city = (trip: Trip) => trip.destination.split(",")[0];
-const site = (url: string) => new URL(url).hostname.replace(/^www\./, "");
+const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, "");
 
 const ago = (iso: string) => {
   const hours = Math.round((Date.now() - Date.parse(iso)) / 3_600_000);
@@ -59,7 +64,7 @@ export function Price({ amount, currency, basis }: { amount: number; currency: s
   return <span className="price">{basis === "estimate" && "≈ "}{money(amount, currency)}</span>;
 }
 
-function Hero({ trip }: { trip: Trip }) {
+function Hero({ trip, onWatch }: { trip: Trip; onWatch: () => void }) {
   const photo = trip.photos.hero;
   return (
     <header className="hero">
@@ -74,6 +79,7 @@ function Hero({ trip }: { trip: Trip }) {
           {dayName(trip.startDate)} to {dayName(trip.endDate)} · {trip.party.adults} {trip.party.adults === 1 ? "adult" : "adults"}
           {trip.party.children > 0 && `, ${trip.party.children} ${trip.party.children === 1 ? "child" : "children"}`}
         </p>
+        <button className="button button-sun watch" onClick={onWatch}><Play aria-hidden /> Watch your trip</button>
         <Credit photo={photo} />
       </div>
     </header>
@@ -142,7 +148,7 @@ function BudgetMeter({ trip }: { trip: Trip }) {
 function Checks({ issues, onJump }: { issues: Issue[]; onJump: (dayId: string) => void }) {
   const open = issues.filter((i) => i.severity !== "info");
   if (!open.length) {
-    return <p className="checks checks-ok"><CheckCircle2 aria-hidden /> Sancho checked it: everything fits</p>;
+    return <p className="checks checks-ok"><CheckCircle2 aria-hidden /> {site.brand.name} checked it: everything fits</p>;
   }
   return (
     <details className="checks checks-open">
@@ -155,6 +161,26 @@ function Checks({ issues, onJump }: { issues: Issue[]; onJump: (dayId: string) =
         ))}
       </ul>
     </details>
+  );
+}
+
+/** The cities in order, so a multi-city trip reads at a glance. Tap one to jump to its first day. */
+function RouteStrip({ trip, onJump }: { trip: Trip; onJump: (dayId: string) => void }) {
+  const stops = route(trip);
+  if (stops.length < 2) return null;
+  return (
+    <ol className="route" aria-label="Your route">
+      {stops.map((r) => {
+        const first = trip.days.find((d) => cityOf(trip, d) === r.city);
+        return (
+          <li key={r.stayId}>
+            <button onClick={() => first && onJump(first.id)}>
+              <strong>{r.city}</strong> {r.nights} {r.nights === 1 ? "night" : "nights"}
+            </button>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -181,6 +207,7 @@ function Stop(props: {
           <h3>{item.title}</h3>
           <p className="stop-why">{item.why}</p>
           <p className="stop-meta">
+            {item.pinned && <span className="must"><Pin aria-hidden /> Must-see</span>}
             <span>{item.durationMin} min</span>
             <Price amount={item.cost} currency={currency} basis={item.priceBasis} />
             <Rating rating={item.rating} reviews={item.reviewCount} source={item.ratingSource} url={item.sourceUrl} />
@@ -216,18 +243,20 @@ function Itinerary(props: {
 }) {
   const { trip } = props;
   const day = trip.days.find((d) => d.id === props.dayId) ?? trip.days[0];
+  const multiCity = route(trip).length > 1;
   return (
     <>
       <div className="days" role="group" aria-label="Choose a day">
         {trip.days.map((d) => (
           <button key={d.id} aria-pressed={d.id === day.id} onClick={() => props.onDay(d.id)}>
             {dayName(d.date)}
+            {multiCity && <small>{cityOf(trip, d)}</small>}
             {props.issues.some((i) => i.dayId === d.id && i.severity !== "info") && <i className="dot" aria-label="needs a look" />}
           </button>
         ))}
       </div>
       <header className="day-head">
-        <h2>{day.title}</h2>
+        <h2>{day.title}{multiCity && <span className="day-city"> · {cityOf(trip, day)}</span>}</h2>
         {day.weather && <p><CloudSun aria-hidden /> {day.weather}</p>}
       </header>
       <ol className="stops">
@@ -347,40 +376,56 @@ function Transport({ trip, canEdit, onChange }: Edit) {
   );
 }
 
+const KIND_ICON = { transport: Plane, stay: BedDouble, ticket: Ticket };
+
 function Book({ trip, canEdit, onChange }: Edit) {
-  const steps = bookingSteps(trip);
+  const steps = bookingSteps(trip, site.affiliates);
   const left = steps.filter((s) => !trip.booked.includes(s.id));
+  const all = steps.reduce((n, s) => n + s.cost, 0);
+  const estimated = steps.some((s) => s.basis === "estimate");
+  const earns = Object.values(site.affiliates).some(Boolean);
   const heading = !left.length
     ? `You're going to ${city(trip)}!`
     : trip.booked.length
       ? `${left.length} more and it's all yours`
-      : `${left.length} ${left.length === 1 ? "booking" : "bookings"} to make it real`;
+      : `${steps.length} ${steps.length === 1 ? "booking" : "bookings"}, home and back`;
   return (
     <section className="choices">
       <h2>{heading}</h2>
+      <p className="book-progress">
+        <span>{trip.booked.length} of {steps.length} booked</span>
+        <span>{estimated && "≈ "}{money(all, trip.currency)} in all</span>
+      </p>
+      <svg className="meter" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden>
+        <rect className="meter-sight" width={steps.length ? (trip.booked.length / steps.length) * 100 : 0} height="4" />
+      </svg>
       <p className="choices-note">
-        In the order I'd book them: fares tend to move fastest. You pay each provider directly, and prices can change until you do.
+        Everything you need, in the order it happens. Fares move fastest, so start with the journeys. Each link opens with your dates filled in, and you pay each provider directly.
         {trip.pricedAt && ` Prices last checked ${ago(trip.pricedAt)}.`}
       </p>
       <ol className="book-list">
         {steps.map((s) => {
           const done = trip.booked.includes(s.id);
+          const Icon = KIND_ICON[s.kind];
           return (
             <li key={s.id} className={done ? "book done" : "book"}>
               <label>
                 <input type="checkbox" checked={done} disabled={!canEdit} onChange={() => onChange({ op: "booked", id: s.id, done: !done })} />
+                <Icon aria-hidden className={`book-kind book-${s.kind}`} />
                 <span>
                   <strong>{s.title}</strong>
-                  <small>{s.detail} · <Price amount={s.cost} currency={trip.currency} basis={s.basis} /></small>
+                  <small>{dayName(s.when.slice(0, 10))} · {s.detail} · <Price amount={s.cost} currency={trip.currency} basis={s.basis} /></small>
                 </span>
               </label>
-              <a className="button button-sun" href={s.url} target="_blank" rel="noreferrer noopener">
-                Book on {site(s.url)} <ExternalLink aria-hidden /><span className="sr-only"> (opens in a new tab)</span>
+              {/* One bright button at a time: the next thing to book. */}
+              <a className={s.id === left[0]?.id ? "button button-sun" : "button button-quiet"} href={s.url} target="_blank" rel="noreferrer noopener">
+                {done ? "View" : "Book"} on {hostOf(s.url)} <ExternalLink aria-hidden /><span className="sr-only"> (opens in a new tab)</span>
               </a>
             </li>
           );
         })}
       </ol>
+      {earns && <p className="choices-note disclosure">Some of these links earn {site.brand.name} a small commission from the provider. It never changes what I recommend or the price you pay.</p>}
       {trip.beforeYouGo.length > 0 && (
         <>
           <h2 className="before">Good to know before you go</h2>
@@ -431,8 +476,18 @@ export function Plan(props: {
   onAsk: (m: string) => void;
   onMakeMine: () => void;
   onDelete: () => void;
+  family: Trip[];
+  trying: string | null;
+  comparing: boolean;
+  onComparing: (open: boolean) => void;
+  onSelectVersion: (t: Trip) => void;
+  onTryIdea: (wish: string) => void;
+  onPromote: (t: Trip) => void;
+  onDeleteVersion: (t: Trip) => void;
 }) {
   const { trip } = props;
+  const [watching, setWatching] = useState(false);
+  const [ideaOpen, setIdeaOpen] = useState(false);
   const [dayId, setDayId] = useState("");
   const [swapping, setSwapping] = useState<{ dayId: string; itemId: string } | null>(null);
   const [peelingId, setPeelingId] = useState<string | null>(null);
@@ -494,16 +549,32 @@ export function Plan(props: {
           <button className="button button-sun" onClick={props.onMakeMine}><Copy aria-hidden /> Make it mine</button>
         </p>
       )}
-      <Hero trip={trip} />
+      <Hero trip={trip} onWatch={() => setWatching(true)} />
       <Moments trip={trip} />
 
       <div className="plan-head">
+        <VersionBar
+          family={props.family}
+          current={trip}
+          canTry={props.canEdit && !trip.versionOf && !props.busy}
+          trying={props.trying}
+          onSelect={props.onSelectVersion}
+          onCompare={() => props.onComparing(true)}
+          onTry={() => setIdeaOpen(true)}
+        />
+        {trip.versionOf && (
+          <p className="idea-note">
+            This is an idea. Your plan is unchanged until you choose.
+            {props.canEdit && <button className="button button-sun" onClick={() => props.onPromote(trip)}><Check aria-hidden /> Make this the plan</button>}
+          </p>
+        )}
+        <RouteStrip trip={trip} onJump={(id) => { setDayId(id); props.onTab("itinerary"); }} />
         <div className="plan-actions">
           <button className="button button-sun" onClick={share}><Send aria-hidden /> {copied ? "Link copied" : "Send to your group"}</button>
           {props.canEdit && (
             <>
               <button className="button button-quiet" onClick={props.onUndo} disabled={!props.canUndo} title="Undo (⌘Z)"><Undo2 aria-hidden /> Undo</button>
-              <button className="button button-quiet" onClick={() => deleteDialog.current?.showModal()}><Trash2 aria-hidden /> Delete trip</button>
+              <button className="button button-quiet" onClick={() => deleteDialog.current?.showModal()}><Trash2 aria-hidden /> {trip.versionOf ? "Delete idea" : "Delete trip"}</button>
             </>
           )}
         </div>
@@ -571,12 +642,58 @@ export function Plan(props: {
             setSwapping(null);
             props.onChange({ op: "remove", dayId: day.id, itemId: item.id });
           }}
+          onPin={(pinned) => props.onChange({ op: "pin", dayId: day.id, itemId: item.id, pinned })}
+          onMove={(toDayId) => {
+            setSwapping(null);
+            props.onChange({ op: "move", dayId: day.id, itemId: item.id, toDayId });
+            setDayId(toDayId);
+          }}
+        />
+      )}
+
+      {watching && (
+        <Trailer
+          trip={trip}
+          onClose={() => setWatching(false)}
+          onBook={() => {
+            setWatching(false);
+            props.onTab("book");
+          }}
+        />
+      )}
+      {ideaOpen && (
+        <IdeaSheet
+          trip={trip}
+          live={props.live}
+          onClose={() => setIdeaOpen(false)}
+          onTry={(wish) => {
+            setIdeaOpen(false);
+            props.onTryIdea(wish);
+          }}
+        />
+      )}
+      {props.comparing && props.family.length > 1 && (
+        <CompareSheet
+          family={props.family}
+          canEdit={props.canEdit}
+          onClose={() => props.onComparing(false)}
+          onOpen={(t) => {
+            props.onComparing(false);
+            props.onSelectVersion(t);
+          }}
+          onPromote={(t) => {
+            props.onComparing(false);
+            props.onPromote(t);
+          }}
+          onDelete={props.onDeleteVersion}
         />
       )}
 
       <dialog ref={deleteDialog} className="confirm" aria-labelledby="delete-title">
-        <h2 id="delete-title">Delete this trip?</h2>
-        <p>It's erased for good, including for anyone you shared it with. This can't be undone.</p>
+        <h2 id="delete-title">{trip.versionOf ? "Delete this idea?" : "Delete this trip?"}</h2>
+        <p>{trip.versionOf
+          ? "Your plan stays as it is. This can't be undone."
+          : "It's erased for good, with its ideas, including for anyone you shared it with. This can't be undone."}</p>
         <div className="confirm-actions">
           <button className="button button-quiet" autoFocus onClick={() => deleteDialog.current?.close()}>Keep it</button>
           <button
@@ -586,7 +703,7 @@ export function Plan(props: {
               props.onDelete();
             }}
           >
-            Delete trip
+            Delete
           </button>
         </div>
       </dialog>

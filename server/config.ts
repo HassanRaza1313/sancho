@@ -22,6 +22,14 @@ const Env = z.object({
   GEOAPIFY_KEY: z.string().optional(),
   UNSPLASH_ACCESS_KEY: z.string().optional(),
   PEXELS_API_KEY: z.string().optional(),
+  // White-label: an agency or company running its own copy sets these. Nothing else needs changing.
+  BRAND_NAME: z.string().max(40).default("Sancho"),
+  BRAND_ACCENT: z.string().regex(/^#[0-9a-fA-F]{6}$/, "must be a hex colour like #ffb800").optional(),
+  WORKSPACE: z.string().regex(/^[\w-]{1,40}$/).default("default"),
+  // Partner ids for commission on bookings. They never change what gets recommended.
+  BOOKING_AFFILIATE_ID: z.string().regex(/^\w+$/).optional(),
+  AGODA_AFFILIATE_ID: z.string().regex(/^\w+$/).optional(),
+  GETYOURGUIDE_PARTNER_ID: z.string().regex(/^\w+$/).optional(),
 });
 
 // A blank line in .env, like `PUBLIC_ORIGIN=`, means "not set", not "set to nothing".
@@ -35,6 +43,13 @@ if (!parsed.success) {
 
 export const config = { ...parsed.data, production: process.argv.includes("--prod") };
 export const canPlan = Boolean(config.ANTHROPIC_API_KEY || config.ANTHROPIC_AUTH_TOKEN);
+
+/** What the browser needs to know about this deployment. All of it is public. */
+export const publicConfig = {
+  live: canPlan,
+  brand: { name: config.BRAND_NAME, accent: config.BRAND_ACCENT ?? null },
+  affiliates: { booking: config.BOOKING_AFFILIATE_ID, agoda: config.AGODA_AFFILIATE_ID, getyourguide: config.GETYOURGUIDE_PARTNER_ID },
+};
 
 /** Production must never run without its safeguards. Returns what's missing, in plain words. */
 export function productionProblems() {
@@ -52,6 +67,8 @@ export function checklist() {
     row(Boolean(config.SERPAPI_KEY), "Live fares, hotel ratings and photos", "add SERPAPI_KEY, free"),
     row(Boolean(config.GEOAPIFY_KEY), "Real travel times", "add GEOAPIFY_KEY, free"),
     row(Boolean(config.UNSPLASH_ACCESS_KEY || config.PEXELS_API_KEY), "Destination photos", "add UNSPLASH_ACCESS_KEY or PEXELS_API_KEY, free"),
+    row(Boolean(config.PEXELS_API_KEY), "Trip trailer video clips", "add PEXELS_API_KEY, free"),
+    row(Object.values(publicConfig.affiliates).some(Boolean), "Booking commission", "add a partner id, see .env.example"),
     row(Boolean(config.DATA_KEY), "Encryption at rest", "run npm run setup"),
   ].join("\n");
 }

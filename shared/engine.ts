@@ -65,7 +65,7 @@ export function audit(trip: Trip): Issue[] {
     });
   }
 
-  trip.days.forEach((day, dayIndex) => {
+  trip.days.forEach((day) => {
     const items = day.items;
     items.forEach((item, i) => {
       const at = { dayId: day.id, itemId: item.id };
@@ -108,21 +108,68 @@ export function audit(trip: Trip): Issue[] {
       issues.push({ severity: "warning", dayId: day.id, message: `${day.title} runs late for children` });
     }
 
-    for (const leg of trip.legs) {
-      const option = selectedOption(leg);
-      const homeward = trip.legs.length > 1 && leg === trip.legs.at(-1);
-      if (!homeward && option.arrive.slice(0, 10) === day.date && first < toMin(option.arrive.slice(11))) {
-        issues.push({ severity: "error", dayId: day.id, message: `${day.title} starts before you arrive` });
-      }
-      if (option.depart.slice(0, 10) === day.date && dayIndex > 0) {
-        const buffer = option.mode === "flight" ? 150 : 45;
-        if (last + buffer > toMin(option.depart.slice(11))) {
-          issues.push({ severity: "error", dayId: day.id, message: `${day.title} ends too close to your departure` });
-        }
+  });
+
+  // Long journeys: nothing may overlap the trip itself, or the margin before it leaves.
+  for (const leg of trip.legs) {
+    const option = selectedOption(leg);
+    const leaves = Date.parse(option.depart) - (option.mode === "flight" ? 150 : 45) * 60_000;
+    const arrives = Date.parse(option.arrive);
+    for (const day of trip.days) {
+      for (const item of day.items) {
+        const start = Date.parse(`${day.date}T${item.start}`);
+        if (start >= arrives || start + item.durationMin * 60_000 <= leaves) continue;
+        const message = start < Date.parse(option.depart)
+          ? `${item.title} ends too close to your departure to ${leg.to}`
+          : `${item.title} starts before you arrive in ${leg.to}`;
+        issues.push({ severity: "error", dayId: day.id, itemId: item.id, message });
       }
     }
-  });
+  }
+
+  // Every night needs a bed, or a journey that runs through it.
+  for (let night = trip.startDate; night < trip.endDate; night = nextDate(night)) {
+    const bed = trip.stays.some((s) => s.checkIn <= night && night < s.checkOut);
+    const travelling = trip.legs.some((l) => selectedOption(l).depart.slice(0, 10) <= night && night < selectedOption(l).arrive.slice(0, 10));
+    if (!bed && !travelling) issues.push({ severity: "error", message: `Nowhere to sleep on the night of ${night}` });
+  }
   return issues;
+}
+
+const nextDate = (date: string) => new Date(Date.parse(`${date}T00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/** The cities in visiting order with their nights, for the route strip and the compare view. */
+export const route = (trip: Trip) =>
+  [...trip.stays].sort((a, b) => a.checkIn.localeCompare(b.checkIn)).map((s) => ({ stayId: s.id, city: s.city, nights: nights(s) }));
+
+/** Where a day happens: the planner's label, else the city whose hotel you sleep in that night. */
+export const cityOf = (trip: Trip, day: Day) =>
+  day.city ?? trip.stays.find((s) => s.checkIn <= day.date && day.date < s.checkOut)?.city ?? trip.stays.at(-1)?.city ?? trip.destination;
+
+/** The numbers that tell two versions of a trip apart. */
+export function stats(trip: Trip) {
+  const legMin = trip.legs.reduce((n, l) => {
+    const o = selectedOption(l);
+    return n + Math.max(0, (Date.parse(o.arrive) - Date.parse(o.depart)) / 60_000);
+  }, 0);
+  const localMin = trip.days.reduce((n, d) => n + d.items.reduce((m, i) => m + i.travelMin, 0), 0);
+  const dayHours = trip.days.map((d) => (d.items.length ? (endMin(d.items.at(-1)!) - toMin(d.items[0].start)) / 60 : 0));
+  return {
+    total: totals(trip).total,
+    transitHours: Math.round((legMin + localMin) / 60),
+    longestDayHours: Math.round(Math.max(0, ...dayHours)),
+    stops: trip.days.reduce((n, d) => n + d.items.filter((i) => i.kind === "activity").length, 0),
+    route: route(trip),
+  };
+}
+
+/** Makes `alt` the main plan. Ids stay put, so the shared link always shows whichever plan was chosen. */
+export function promoteVersion(main: Trip, alt: Trip): [Trip, Trip] {
+  const keep = (t: Trip) => ({ id: t.id, versionOf: t.versionOf, booked: t.booked });
+  return [
+    { ...alt, ...keep(main), label: alt.label },
+    { ...main, ...keep(alt), label: main.label ?? "First plan" },
+  ];
 }
 
 export const daysUntil = (date: string, from = new Date()) =>
@@ -226,6 +273,18 @@ export function removeItem(trip: Trip, dayId: string, itemId: string) {
   return { trip: updateDay(trip, { ...day, items }), change };
 }
 
+/** Moves a stop to another day, slotted in by its time, pushing later stops only as far as it must. */
+export function moveItem(trip: Trip, dayId: string, itemId: string, toDayId: string) {
+  const { item } = locate(trip, dayId, itemId);
+  const target = trip.days.find((d) => d.id === toDayId);
+  if (!target || toDayId === dayId) throw new Error(`Can't move ${itemId} to ${toDayId}`);
+  const without = removeItem(trip, dayId, itemId).trip;
+  const dest = without.days.find((d) => d.id === toDayId)!;
+  const index = dest.items.filter((i) => toMin(i.start) <= toMin(item.start)).length;
+  const placed = { ...dest, items: [...dest.items.slice(0, index), item, ...dest.items.slice(index)] };
+  return fitInSlot(without, placed, index, item, `${item.title} moved to ${target.title}`);
+}
+
 export function selectHotel(trip: Trip, stayId: string, optionId: string) {
   const stay = trip.stays.find((s) => s.id === stayId);
   const option = stay?.options.find((o) => o.id === optionId);
@@ -263,6 +322,14 @@ export function selectTransport(trip: Trip, legId: string, optionId: string) {
 export function diffTrips(before: Trip, after: Trip) {
   const changes: string[] = [];
   const delta = totals(after).total - totals(before).total;
+  for (const stay of after.stays) {
+    const was = before.stays.find((s) => s.city === stay.city);
+    if (!was) changes.push(`Added ${stay.city}`);
+    else if (selectedHotel(was).name !== selectedHotel(stay).name) changes.push(`Staying at ${selectedHotel(stay).name} in ${stay.city}`);
+  }
+  for (const stay of before.stays) {
+    if (!after.stays.some((s) => s.city === stay.city)) changes.push(`Dropped ${stay.city}`);
+  }
   for (const day of after.days) {
     const old = before.days.find((d) => d.date === day.date);
     if (!old) {
@@ -284,55 +351,83 @@ export function diffTrips(before: Trip, after: Trip) {
 
 export type BookingStep = {
   id: string;
+  kind: "transport" | "stay" | "ticket";
   title: string;
   detail: string;
+  when: string;
   cost: number;
   url: string;
   basis: "quote" | "estimate";
 };
 
-/** Bookings in the order a seasoned agent would make them: fares move fastest, then rooms, then tickets. */
-export function bookingSteps(trip: Trip): BookingStep[] {
-  const transport = (o: TransportOption, from: string, to: string) =>
-    o.bookUrl ??
-    `https://www.google.com/travel/flights?q=${encodeURIComponent(`${o.mode} ${from} to ${to} ${o.depart.slice(0, 10)}`)}`;
-
-  return [
-    ...trip.legs.map((l) => {
+/** Every booking from leaving home to getting back, in the order they happen. */
+export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] {
+  const search = (q: string) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+  const steps: BookingStep[] = [
+    ...trip.legs.map((l): BookingStep => {
       const o = selectedOption(l);
       return {
         id: l.id,
+        kind: "transport",
         title: `${l.from} → ${l.to}`,
-        detail: `${o.carrier}, ${o.depart.slice(0, 10)}`,
+        detail: `${o.carrier} ${o.mode}, ${o.travelClass}`,
+        when: o.depart,
         cost: o.price,
-        url: transport(o, l.from, l.to),
+        url: o.bookUrl ?? (o.mode === "flight"
+          ? `https://www.google.com/travel/flights?q=${encodeURIComponent(`flights ${l.from} to ${l.to} ${o.depart.slice(0, 10)}`)}`
+          : search(`${o.carrier} ${o.mode} ${l.from} to ${l.to} ${o.depart.slice(0, 10)} tickets`)),
         basis: o.priceBasis,
       };
     }),
-    ...trip.stays.map((s) => {
+    ...trip.stays.map((s): BookingStep => {
       const h = selectedHotel(s);
+      const params = new URLSearchParams({ ss: `${h.name}, ${s.city}`, checkin: s.checkIn, checkout: s.checkOut, group_adults: String(trip.party.adults), group_children: String(trip.party.children) });
       return {
         id: s.id,
+        kind: "stay",
         title: h.name,
-        detail: `${s.checkIn} to ${s.checkOut}`,
+        detail: `${nights(s)} ${nights(s) === 1 ? "night" : "nights"} in ${s.city}`,
+        when: `${s.checkIn}T15:00`,
         cost: h.nightly * nights(s),
-        url: h.bookUrl ?? `https://www.booking.com/searchresults.html?ss=${encodeURIComponent(h.name)}`,
+        url: h.bookUrl ?? `https://www.booking.com/searchresults.html?${params}`,
         basis: h.priceBasis,
       };
     }),
     ...trip.days.flatMap((d) =>
       d.items
         .filter((i) => i.kind === "activity" && (i.fixed || i.bookUrl))
-        .map((i) => ({
+        .map((i): BookingStep => ({
           id: i.id,
+          kind: "ticket",
           title: i.title,
-          detail: `${d.date} at ${i.start}`,
+          detail: i.fixed ? "Timed entry" : "Tickets",
+          when: `${d.date}T${i.start}`,
           cost: i.cost,
-          url: i.bookUrl ?? i.sourceUrl ?? `https://www.google.com/search?q=${encodeURIComponent(`${i.title} tickets`)}`,
+          url: i.bookUrl ?? i.sourceUrl ?? search(`${i.title} tickets`),
           basis: i.priceBasis,
         })),
     ),
   ];
+  return steps.sort((a, b) => a.when.localeCompare(b.when)).map((s) => ({ ...s, url: withAffiliate(s.url, ids) }));
+}
+
+/** Partner ids a deployment earns commission with. They never change which options are recommended. */
+export type AffiliateIds = { booking?: string; agoda?: string; getyourguide?: string };
+
+const AFFILIATE_PARAMS: [host: string, key: keyof AffiliateIds, param: string][] = [
+  ["booking.com", "booking", "aid"],
+  ["agoda.com", "agoda", "cid"],
+  ["getyourguide.com", "getyourguide", "partner_id"],
+];
+
+export function withAffiliate(raw: string, ids: AffiliateIds) {
+  const url = new URL(raw);
+  const host = url.hostname.replace(/^www\./, "");
+  for (const [domain, key, param] of AFFILIATE_PARAMS) {
+    const id = ids[key];
+    if (id && (host === domain || host.endsWith(`.${domain}`))) url.searchParams.set(param, id);
+  }
+  return url.toString();
 }
 
 /** One entry point for every edit, shared by the browser (instant feedback) and the server (the source of truth). */
@@ -346,6 +441,13 @@ export function applyOp(trip: Trip, op: Op): { trip: Trip; change: Change | null
       return selectHotel(trip, op.stayId, op.optionId);
     case "transport":
       return selectTransport(trip, op.legId, op.optionId);
+    case "move":
+      return moveItem(trip, op.dayId, op.itemId, op.toDayId);
+    case "pin": {
+      const { day, item } = locate(trip, op.dayId, op.itemId);
+      const items = day.items.map((i) => (i.id === item.id ? { ...i, pinned: op.pinned || undefined } : i));
+      return { trip: updateDay(trip, { ...day, items }), change: null };
+    }
     case "booked": {
       if (!bookingSteps(trip).some((s) => s.id === op.id)) throw new Error(`No booking step ${op.id}`);
       const booked = op.done ? [...new Set([...trip.booked, op.id])] : trip.booked.filter((b) => b !== op.id);

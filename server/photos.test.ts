@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { sampleTrip } from "../shared/sampleTrip.ts";
-import { collectPhotos, findPhoto } from "./photos.ts";
+import { collectClips, collectPhotos, findClip, findPhoto } from "./photos.ts";
 
 const realFetch = globalThis.fetch;
 
@@ -79,4 +79,27 @@ test("a trip spends its lookups on the most visible places first, within the lim
   assert.equal(queries[0], trip.heroQuery);
   assert.equal(queries[1], "first highlight query");
   assert.ok(queries.length <= 16);
+});
+
+const file = (width: number, host = "videos.pexels.com") => ({ file_type: "video/mp4", width, link: `https://${host}/video-files/1/1-${width}.mp4` });
+const video = (duration: number, files: unknown[]) => ({ duration, image: "https://images.pexels.com/videos/1/p.jpeg", url: "https://www.pexels.com/video/1/", user: { name: "Rui" }, video_files: files });
+
+test("clips pick a light file for phones and a sharper one for big screens, from Pexels' own CDN only", async () => {
+  process.env.PEXELS_API_KEY = "p";
+  stubFetch(() => ({ body: { videos: [
+    video(120, [file(640), file(1280)]), // too long: a reel, not a moment
+    video(12, [file(640, "player.vimeo.com"), file(426), file(640), file(1280), file(3840)]),
+  ] } }));
+  const clip = await findClip("lisbon tram clip test");
+  assert.match(clip!.sd, /1-640\.mp4$/);
+  assert.match(clip!.hd, /1-1280\.mp4$/);
+  assert.equal(clip!.credit, "Rui");
+});
+
+test("the trailer asks for at most the hero and three moments", async () => {
+  process.env.PEXELS_API_KEY = "p";
+  const calls = stubFetch(() => ({ body: { videos: [] } }));
+  const days = sampleTrip.days.map((d) => ({ ...d, items: d.items.map((i) => ({ ...i, imageQuery: i.title })) }));
+  await collectClips({ ...sampleTrip, days, clips: {} });
+  assert.equal(calls.filter((c) => c.includes("/videos/search")).length, 4);
 });

@@ -45,7 +45,7 @@ Booking.com-scale traffic also needs multi-region deployment and dedicated opera
 | `server/agent.ts` | The planning agent and provenance checks |
 | `server/intake.ts` | The short question card |
 | `server/tools.ts` | Flights, hotels, maps, weather and money |
-| `server/photos.ts` | Destination photos |
+| `server/photos.ts` | Destination photos, and Pexels clips for the trailer |
 | `server/jobs.ts` | Background work and progress streaming |
 | `server/store.ts` | Database, encryption, retention and rate limits |
 | `server/security.ts` | Headers, origin checks and session cookies |

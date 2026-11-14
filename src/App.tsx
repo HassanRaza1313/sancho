@@ -1,6 +1,6 @@
 import { CalendarDays, MessageCircle, Ticket, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { applyOp, type Change } from "../shared/engine.ts";
+import { applyOp, promoteVersion, type Change } from "../shared/engine.ts";
 import type { ChatEvent, Op, Photo, Question, Trip } from "../shared/types.ts";
 import * as api from "./api.ts";
 import { Chat, Welcome, type Message } from "./Chat.tsx";
@@ -25,6 +25,9 @@ export function App() {
   const [view, setView] = useState<"chat" | "plan">("chat");
   const [planTab, setPlanTab] = useState<PlanTab>("itinerary");
   const [destination, setDestination] = useState<Destination | null>(null);
+  const [family, setFamily] = useState<Trip[]>([]);
+  const [trying, setTrying] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const stopFollowing = useRef<() => void>(() => {});
 
   const say = (text: string) => setMessages((m) => [...m, { role: "agent", text }]);
@@ -36,6 +39,19 @@ export function App() {
     history.replaceState(null, "", `?trip=${loaded.trip.id}`);
   };
 
+  const loadFamily = async (id: string) => {
+    try {
+      setFamily((await api.getVersions(id)).trips);
+    } catch {
+      setFamily([]); // versions are a bonus; the trip itself is already showing
+    }
+  };
+
+  // Edits made to the trip on screen show up in the compare view too.
+  useEffect(() => {
+    if (trip) setFamily((f) => f.map((t) => (t.id === trip.id ? trip : t)));
+  }, [trip]);
+
   const onEvent = (event: ChatEvent) => {
     if (event.type === "reply") say(event.text);
     if (event.type === "questions") setQuestions(event.questions);
@@ -45,8 +61,14 @@ export function App() {
       setDestination(event);
       setView("plan"); // the wait is the first taste of the trip, so show it rather than a chat log
     }
+    if (event.type === "version") {
+      setFamily((f) => [...f, event.trip]);
+      setComparing(true);
+      say(`Your idea is ready: "${event.trip.label}". Here's how it compares.`);
+    }
     if (event.type === "trip") {
       show({ trip: event.trip, canEdit: true, undoable: event.undoable });
+      setFamily((f) => (f.some((t) => t.id === event.trip.id) ? f : []));
       setLastChange(null);
       setDestination(null);
       setView("plan");
@@ -54,6 +76,7 @@ export function App() {
     }
     if (event.type === "done") {
       setBusy(false);
+      setTrying(false);
       setStatus([]);
     }
   };
@@ -79,6 +102,9 @@ export function App() {
         api.getSession().catch(() => null),
       ]);
       setLive(status.live);
+      document.title = api.site.brand.name;
+      // Set through the CSSOM, which the strict Content-Security-Policy allows.
+      if (api.site.brand.accent) document.documentElement.style.setProperty("--sun", api.site.brand.accent);
       if (session) {
         setMessages(session.messages);
         if (session.activeJob) follow(session.activeJob);
@@ -86,7 +112,9 @@ export function App() {
       const id = linked ?? session?.tripId;
       if (id) {
         try {
-          show(await api.getTrip(id));
+          const loaded = await api.getTrip(id);
+          show(loaded);
+          void loadFamily(loaded.trip.versionOf ?? loaded.trip.id);
           setView("plan");
         } catch (err) {
           if (linked) setNotice((err as Error).message);
@@ -166,10 +194,75 @@ export function App() {
 
   const openSample = async () => {
     setNotice("");
-    show(await api.getTrip("sample"));
+    const loaded = await api.getTrip("sample");
+    show(loaded);
+    // One ready-made idea, so the demo shows comparing without live planning.
+    const cheaper = applyOp(loaded.trip, { op: "hotel", stayId: "stay-1", optionId: "h3" }).trip;
+    const surf = applyOp(cheaper, { op: "swap", dayId: "day-2", itemId: "d2-maat", altId: "d2-surf" }).trip;
+    setFamily([loaded.trip, { ...surf, id: "sample-idea", versionOf: "sample", label: "Cheaper stay, surf day" }]);
     setSampleHistory([]);
-    setMessages([{ role: "agent", text: "Hi, I'm Sancho. This is a sample plan. Try swapping a stop and watch what changes." }]);
+    setMessages([{ role: "agent", text: `Hi, I'm ${api.site.brand.name}. This is a sample plan. Swap a stop, compare the ready-made idea, or watch the trailer.` }]);
     setView("plan");
+  };
+
+  const selectVersion = async (next: Trip) => {
+    setLastChange(null);
+    if (next.sample) {
+      setTrip(next);
+      return setSampleHistory([]);
+    }
+    try {
+      show(await api.getTrip(next.id));
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  };
+
+  const tryIdea = async (wish: string) => {
+    if (!trip) return;
+    try {
+      const { jobId } = await api.tryIdea(trip.id, wish);
+      setTrying(true);
+      follow(jobId);
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  };
+
+  const promote = async (alt: Trip) => {
+    const main = family.find((t) => !t.versionOf);
+    if (!main) return;
+    setLastChange(null);
+    const done = `Done. "${alt.label}" is your plan now, and your old plan is kept as an idea.`;
+    if (alt.sample) {
+      const [newMain, newAlt] = promoteVersion(main, alt);
+      setFamily((f) => f.map((t) => (t.id === newMain.id ? newMain : t.id === newAlt.id ? newAlt : t)));
+      setTrip(newMain);
+      setSampleHistory([]);
+      return say(done);
+    }
+    try {
+      show(await api.promote(main.id, alt.id));
+      await loadFamily(main.id);
+      say(done);
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  };
+
+  const deleteVersion = async (alt: Trip) => {
+    const main = family.find((t) => !t.versionOf);
+    if (!alt.sample) {
+      try {
+        await api.deleteTrip(alt.id);
+      } catch (err) {
+        return setNotice((err as Error).message);
+      }
+    }
+    const rest = family.filter((t) => t.id !== alt.id);
+    setFamily(rest);
+    if (rest.length < 2) setComparing(false);
+    if (trip?.id === alt.id && main) await selectVersion(main);
   };
 
   const makeMine = async () => {
@@ -177,6 +270,7 @@ export function App() {
     try {
       const { id } = await api.copyTrip(trip.id);
       show(await api.getTrip(id));
+      setFamily([]);
       say("It's yours now. Change anything you like.");
     } catch (err) {
       setNotice((err as Error).message);
@@ -191,12 +285,15 @@ export function App() {
     setQuestions([]);
     setLastChange(null);
     setDestination(null);
+    setFamily([]);
+    setComparing(false);
     setView("chat");
     setPlanTab("itinerary");
   };
 
   const removeTrip = async () => {
     if (!trip) return;
+    if (trip.versionOf) return deleteVersion(trip);
     if (!trip.sample) {
       try {
         await api.deleteTrip(trip.id);
@@ -271,6 +368,14 @@ export function App() {
         onAsk={send}
         onMakeMine={makeMine}
         onDelete={removeTrip}
+        family={family}
+        trying={trying ? status.at(-1) ?? "Trying out your idea" : null}
+        comparing={comparing}
+        onComparing={setComparing}
+        onSelectVersion={selectVersion}
+        onTryIdea={tryIdea}
+        onPromote={promote}
+        onDeleteVersion={deleteVersion}
       />
       <nav className="bottom-nav" aria-label="Main">
         <button aria-current={view === "chat" ? "page" : undefined} onClick={() => setView("chat")}>

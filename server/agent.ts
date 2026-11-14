@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { audit, diffTrips } from "../shared/engine.ts";
 import { Item, TripBody, type Alternative, type Trip } from "../shared/types.ts";
+import { config } from "./config.ts";
 import { DATA_TOOLS } from "./tools.ts";
 
 const MODEL = "claude-opus-5-5";
@@ -171,13 +172,20 @@ export async function runAgent<T>(client: Client, opts: RunOptions<T>): Promise<
   throw new PlanningError("Planning took too many steps. Try a simpler request.");
 }
 
-const PLANNER_SYSTEM = `You are Sancho, an expert AI travel planner. You turn a traveller's brief into a complete plan they can book and follow, and you deliver it by calling submit_trip.
+const PLANNER_SYSTEM = `You are ${config.BRAND_NAME}, an expert AI travel planner. You turn a traveller's brief into a complete plan they can book and follow, and you deliver it by calling submit_trip.
 
 Research before you plan:
 - Use search_flights for flights and search_hotels for hotels. Use web_search for sights, restaurants, opening hours, trains and buses.
 - For travel within one country, or short hops, compare train, bus and car with flying, and offer each that makes sense as a leg option with its real door-to-door tradeoff.
 - Use geocode for coordinates of every stop. Use travel_time for the longer hops.
 - Use weather for the trip's dates. Say in the day's weather field when it is last year's weather rather than a forecast.
+
+Trips with several places:
+- If the traveller names several cities or places, or the trip is long enough to deserve more than one base, build a route: visit places in a sensible geographic order with no backtracking, and split the nights by how much each place offers this traveller.
+- Give each city its own stay. Every night from startDate to endDate needs a stay or an overnight journey.
+- Add a leg for every move between cities, with options across train, bus and flight where they make sense, and set each day's city.
+- On a travel day, plan only what fits before departure (with the margin) and after arrival.
+- Anything the traveller says they must see or do is a must-see: build the days around it and set pinned on it. If a must-see can't fit, keep it anyway and say what it costs in assumptions, such as dropping a night elsewhere.
 
 Recommendations:
 - Give 4 or 5 hotels per stay, best match first, each rated 4.0 or above with at least 50 reviews, spread across the traveller's budget.
@@ -230,6 +238,7 @@ function checkTrip(input: unknown, known: Provenance, id: string): Finish<Trip> 
     id,
     booked: [],
     photos: {},
+    clips: {},
     pricedAt: new Date().toISOString(),
     stays: body.stays.map((s) => ({
       ...s,
@@ -261,20 +270,33 @@ export function planTrip(client: Client, brief: string, id: string, onStatus: (t
   });
 }
 
-/** Chat-driven edits: the agent gets the live plan and must keep it wherever it can. */
-export async function revisePlan(client: Client, trip: Trip, request: string, onStatus: (t: string) => void) {
+/**
+ * Chat-driven edits and "what if" versions: the agent gets the live plan and must keep it wherever it can.
+ * A version gets a new id. Pinned must-sees survive either way, unless the request names them.
+ */
+export async function revisePlan(client: Client, trip: Trip, request: string, onStatus: (t: string) => void, id = trip.id) {
   const known = new Provenance();
   known.record(trip);
+  const { photos: _p, clips: _c, versionOf: _v, label: _l, ...plan } = trip; // media and version links aren't the agent's to change
+  const pinned = trip.days.flatMap((d) => d.items.filter((i) => i.pinned));
   const next = await runAgent(client, {
     system: PLANNER_SYSTEM,
-    prompt: `Today is ${new Date().toISOString().slice(0, 10)}.\n\nCurrent plan:\n${JSON.stringify(trip)}\n\nThe traveller asks: ${request}\n\nChange as little as possible. Keep every id, time and choice the request doesn't affect, research only what is new, and resubmit the whole trip.`,
+    prompt: `Today is ${new Date().toISOString().slice(0, 10)}.\n\nCurrent plan:\n${JSON.stringify(plan)}\n\nThe traveller asks: ${request}\n\nChange as little as possible. Keep every id, time and choice the request doesn't affect, keep every pinned stop, research only what is new, and resubmit the whole trip.`,
     finalTool: { name: "submit_trip", description: "Deliver the revised trip for checking.", schema: TripBody },
-    finish: (input, seen) => checkTrip(input, seen, trip.id),
+    finish: (input, seen) => {
+      const outcome = checkTrip(input, seen, id);
+      if (!("ok" in outcome)) return outcome;
+      const kept = new Set(outcome.ok.days.flatMap((d) => d.items.map((i) => i.id)));
+      const dropped = pinned.filter((i) => !kept.has(i.id) && !request.toLowerCase().includes(i.title.toLowerCase()));
+      if (dropped.length) return { fix: `Keep the traveller's pinned must-sees, with the same ids: ${dropped.map((i) => i.title).join(", ")}.` };
+      return outcome;
+    },
     onStatus,
     known,
   });
-  next.booked = trip.booked;
+  next.booked = id === trip.id ? trip.booked : [];
   next.photos = trip.photos;
+  next.clips = trip.clips;
   return { trip: next, changes: diffTrips(trip, next) };
 }
 

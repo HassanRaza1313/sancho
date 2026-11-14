@@ -1,3 +1,4 @@
+import type { AffiliateIds } from "../shared/engine.ts";
 import type { ChatEvent, Op, Trip } from "../shared/types.ts";
 
 export type Loaded = { trip: Trip; canEdit: boolean; undoable: number };
@@ -16,8 +17,13 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 
 const post = <T,>(url: string, body: unknown = {}) => json<T>(url, { method: "POST", body: JSON.stringify(body) });
 
+export type SiteConfig = { live: boolean; brand: { name: string; accent: string | null }; affiliates: AffiliateIds };
+
+/** This deployment's name, colour and partner ids. Read once before the first render, so it never changes mid-session. */
+export const site: SiteConfig = { live: false, brand: { name: "Sancho", accent: null }, affiliates: {} };
+
 // On a static host such as GitHub Pages there is no server, so this fails and the app runs as a demo.
-export const getStatus = () => json<{ live: boolean }>("api/status");
+export const getStatus = async () => Object.assign(site, await json<SiteConfig>("api/status"));
 
 export const getSession = () =>
   json<{ messages: { role: "user" | "agent"; text: string }[]; activeJob: string | null; tripId: string | null }>("api/session");
@@ -36,6 +42,10 @@ export const copyTrip = (id: string) => post<{ id: string }>(`api/trips/${id}/co
 export const deleteTrip = (id: string) => json<void>(`api/trips/${id}`, { method: "DELETE" });
 export const findAlternatives = (id: string, dayId: string, itemId: string, request: string) =>
   post<Loaded>(`api/trips/${id}/alternatives`, { dayId, itemId, request });
+
+export const getVersions = (id: string) => json<{ trips: Trip[] }>(`api/trips/${encodeURIComponent(id)}/versions`);
+export const tryIdea = (id: string, wish: string) => post<{ jobId: string }>(`api/trips/${id}/versions`, { wish });
+export const promote = (id: string, versionId: string) => post<Loaded>(`api/trips/${id}/promote`, { versionId });
 
 export const sendMessage = (message: string, tripId?: string) => post<{ jobId: string }>("api/messages", { message, tripId });
 

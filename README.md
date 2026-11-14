@@ -30,7 +30,7 @@ Open http://localhost:5180. The sample trip works even before you add a key. At 
 | `SERPAPI_KEY` | Free, 250 searches a month | Live flight fares, plus hotel prices, ratings and photos |
 | `GEOAPIFY_KEY` | Free, 3,000 credits a day | Coordinates and real routing times |
 | `UNSPLASH_ACCESS_KEY` | Free, 50 lookups an hour until approved | Destination and activity photos |
-| `PEXELS_API_KEY` | Free, 200 lookups an hour | Backup photos |
+| `PEXELS_API_KEY` | Free, 200 lookups an hour | Backup photos and trailer video clips |
 
 Weather (Open-Meteo) and exchange rates (Frankfurter) need no key. Without the free keys, Sancho uses web search and labels those prices as estimates, or shows colour posters instead of photos.
 
@@ -50,10 +50,18 @@ Without Docker, use `npm run build`, then `npm start`.
 2. **Planner** (`server/agent.ts`). Researches flights, hotels, sights and food with real tools, then submits a structured trip.
 3. **Checks** (`shared/engine.ts`). Code, not the model, tests every plan for travel time, opening hours, meals, diet, budget, pace and departure margins. Failures go back to be fixed.
 4. **Provenance.** Ratings, booking links, hotel photos and urgency claims must trace to a page the agent actually retrieved, or they're removed.
-5. **Swaps.** Instant and model-free. Only what the new timing forces moves, the impact is previewed first, and ⌘Z undoes it.
-6. **Background jobs.** Planning keeps going if the phone locks or the page reloads.
+5. **Swaps, pins and moves.** Instant and model-free. Only what the new timing forces moves, the impact is previewed first, and ⌘Z undoes it. Pinned must-sees survive every re-plan.
+6. **Several places.** Name a few cities and Sancho builds the route, splits the nights, and checks every journey between them and every night's bed.
+7. **Ideas and compare.** "What if we went luxury?" re-plans a copy beside your plan. Up to three versions, compared on cost, travel time, longest day and what's different. One tap makes an idea the plan, and the old plan is kept.
+8. **Trailer.** A 20-second preview of your own stops, with Pexels clips where they help and photos where they don't.
+9. **Booking list.** Everything from home and back in the order it happens, each link pre-filled with your dates.
+10. **Background jobs.** Planning keeps going if the phone locks or the page reloads.
 
-Booking happens on provider sites. Sancho never takes payment.
+Booking happens on provider sites. Sancho never takes payment, so it never becomes the legal seller of a package holiday. An agency that holds those licences can connect its own booking supplier per row later.
+
+## Run it as your own brand
+
+Agencies and companies can run their own copy: set `BRAND_NAME`, `BRAND_ACCENT` and your partner ids in `.env` (see `.env.example`). Every stored trip carries a `WORKSPACE` tag, so several brands can later share one server without a data migration. Partner ids only tag links to that partner; they never change rankings.
 
 ## Read more
 

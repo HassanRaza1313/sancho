@@ -33,6 +33,7 @@ export function securityHeaders(_req: Request, res: Response, next: NextFunction
         "style-src 'self'",
         "font-src 'self'",
         `img-src 'self' data: ${IMAGE_HOSTS.join(" ")}`,
+        "media-src https://videos.pexels.com",
         "connect-src 'self'",
         "frame-ancestors 'none'",
         "base-uri 'none'",

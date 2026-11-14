@@ -560,6 +560,88 @@ input:disabled { opacity: 0.75; }
 .ask > div { display: flex; gap: 8px; }
 .ask input { min-height: 44px; }
 
+/* Versions: a segmented control, like macOS, then compare as numbers only. */
+.versions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.segmented { display: inline-flex; max-width: 100%; overflow-x: auto; padding: 3px; border-radius: 12px; background: var(--line); scrollbar-width: none; }
+.segmented button {
+  flex: none; min-height: 38px; padding: 6px 14px; border: 0; border-radius: 9px;
+  background: none; color: var(--ink-soft); font-weight: 700; white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.segmented button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgb(23 20 58 / 0.18); }
+.trying { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink-soft); font-weight: 600; }
+.idea-note {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 14px; border-radius: 12px; background: var(--warn-ground); color: var(--warn); font-weight: 600;
+}
+
+.route { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.route li { display: flex; align-items: center; gap: 6px; }
+.route li + li::before { content: "→"; color: var(--ink-soft); font-weight: 700; }
+.route button {
+  min-height: 36px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--ink-soft);
+}
+.route strong { color: var(--ink); }
+.days small { display: block; font-size: 0.75rem; color: inherit; opacity: 0.8; }
+.day-city { color: var(--ink-soft); font-style: normal; }
+.must { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 6px; background: var(--pop); color: #fff; font-weight: 700; }
+.must svg { width: 0.9em; height: 0.9em; }
+
+.sheet-wide { width: min(760px, 100%); }
+.sheet-more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.move { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.move select { min-height: 44px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
+
+.compare { display: grid; gap: 0; }
+.compare-row { display: grid; grid-template-columns: 7.5rem repeat(var(--count, 3), minmax(0, 1fr)); gap: 12px; padding-block: 12px; border-bottom: 1px solid var(--line); }
+.compare[data-count="2"] .compare-row { grid-template-columns: 7.5rem repeat(2, minmax(0, 1fr)); }
+.compare-names h3 { font: italic 800 1.125rem/1.2 var(--display); overflow-wrap: anywhere; }
+.compare-label { color: var(--ink-soft); font-weight: 600; }
+.compare-cell { display: grid; align-content: start; justify-items: start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.compare-cell small { color: var(--ink-soft); font-size: 0.875rem; }
+.compare-actions { border-bottom: 0; }
+.best { padding: 0 6px; border-radius: 6px; background: var(--sight); color: #fff; font-size: 0.75rem; font-weight: 700; }
+.diff { display: grid; gap: 2px; font-size: 0.875rem; }
+
+.book-progress { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; }
+.book-kind { width: 22px; height: 22px; }
+.book-transport { color: var(--travel); }
+.book-stay { color: var(--stay); }
+.book-ticket { color: var(--sight-text); }
+.disclosure { padding-top: 12px; font-size: 0.875rem; }
+
+/* Trailer: full screen, stories-style. Movement only, so a skipped animation never hides anything. */
+.watch { margin-block: 6px; }
+.trailer {
+  width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0;
+  background: #07061a; color: #fff; overflow: hidden;
+}
+.trailer::backdrop { background: #07061a; }
+.trailer-slide { position: absolute; inset: 0; display: grid; align-items: end; }
+.trailer-slide > .picture, .kenburns { position: absolute; inset: 0; }
+.kenburns .picture { animation: kenburns 5s var(--ease-out) forwards; }
+@keyframes kenburns { to { transform: scale(1.08); } }
+.trailer-slide::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgb(7 6 26 / 0.85), transparent 55%); }
+.trailer-text { position: relative; z-index: 1; display: grid; gap: 8px; padding: 24px 24px calc(40px + env(safe-area-inset-bottom)); max-width: 720px; }
+.trailer-text .credit, .trailer-text .credit a { color: #d9d8f0; }
+.trailer-line { font: italic 800 clamp(1.75rem, 5vw, 3rem)/1.1 var(--display); text-wrap: balance; animation: rise 400ms var(--ease-out); }
+.trailer-bars { position: absolute; z-index: 3; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 4px; }
+.trailer-bars li { flex: 1; height: 3px; border-radius: 3px; background: rgb(255 255 255 / 0.3); overflow: hidden; }
+.trailer-bars li::after { content: ""; display: block; height: 100%; background: #fff; transform: scaleX(0); transform-origin: left; }
+.trailer-bars li.done::after { transform: none; }
+.trailer-bars li.now::after { animation: fill 4500ms linear forwards; }
+.trailer-bars li.paused::after { animation-play-state: paused; }
+@keyframes fill { to { transform: scaleX(1); } }
+.trailer-tap { position: absolute; z-index: 2; top: 0; bottom: 0; width: 40%; border: 0; background: none; }
+.trailer-back { left: 0; }
+.trailer-next { right: 0; width: 60%; }
+.trailer-controls { position: absolute; z-index: 3; top: calc(22px + env(safe-area-inset-top)); right: 8px; display: flex; gap: 4px; }
+.trailer-controls .icon-button { color: #fff; }
+.trailer-end { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; background: var(--cobalt); }
+.trailer-end .link-button { color: var(--on-cobalt-soft); }
+.trailer-count { font: italic 800 clamp(2rem, 7vw, 4rem)/1.05 var(--display); color: var(--sun); text-wrap: balance; }
+
 /* Banners, the shared view, privacy and confirmations */
 .banner {
   position: fixed; z-index: 4; top: 12px; left: 50%; translate: -50% 0;
@@ -686,6 +768,11 @@ input:disabled { opacity: 0.75; }
   }
   @keyframes sheet-up { from { transform: translateY(100%); } }
   .ask > div { flex-direction: column; }
+  .compare-row, .compare[data-count="2"] .compare-row { grid-template-columns: repeat(var(--count, 3), minmax(0, 1fr)); }
+  .compare-label { grid-column: 1 / -1; padding-bottom: 0; font-size: 0.875rem; }
+  .compare-names > span, .compare-actions > span { display: none; }
+  .compare[data-count="2"] .compare-row { --count: 2; }
+  .trailer-text { padding-inline: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

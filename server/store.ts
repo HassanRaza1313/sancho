@@ -30,6 +30,13 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS hits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, resets INTEGER NOT NULL);
 `);
+// Which business a trip belongs to, so one server can later host several agencies without a data migration.
+// workspace: which business a trip belongs to, so one server can later host several agencies without a migration.
+// version_of: links "what if" versions to their main plan. Ids only, nothing personal.
+const columns = (db.prepare("PRAGMA table_info(trips)").all() as { name: string }[]).map((c) => c.name);
+if (!columns.includes("workspace")) db.exec("ALTER TABLE trips ADD COLUMN workspace TEXT NOT NULL DEFAULT 'default'");
+if (!columns.includes("version_of")) db.exec("ALTER TABLE trips ADD COLUMN version_of TEXT");
+db.exec("CREATE INDEX IF NOT EXISTS trips_version_of ON trips (version_of)");
 
 const DAY = 86_400_000;
 const KEEP_VERSIONS = 20;
@@ -58,7 +65,19 @@ export function unseal<T>(text: string, binding: string): T {
 /** Session cookies are stored only as hashes, so a copy of the database can't be used to take over a session. */
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("base64url");
 
-function tx<T>(work: () => T): T {
+let depth = 0;
+/** One transaction. Nested calls join the outer one, so saves can be grouped. */
+export function tx<T>(work: () => T): T {
+  if (depth) return work();
+  depth++;
+  try {
+    return outermost(work);
+  } finally {
+    depth--;
+  }
+}
+
+function outermost<T>(work: () => T): T {
   db.exec("BEGIN IMMEDIATE");
   try {
     const result = work();
@@ -103,16 +122,17 @@ export const trips = {
     return row && { owner: row.owner, trip: Trip.parse(unseal(row.data, `trip:${id}`)) };
   },
   /** Saves a new version, keeping the previous one so the change can be undone. */
-  save(trip: Trip, owner: string) {
+  save(trip: Trip, owner: string, history = true) {
     tx(() => {
       const previous = db.prepare("SELECT data FROM trips WHERE id = ?").get(trip.id) as { data: string } | undefined;
-      if (previous) {
+      if (!history) db.prepare("DELETE FROM versions WHERE trip = ?").run(trip.id);
+      else if (previous) {
         const { next } = db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM versions WHERE trip = ?").get(trip.id) as { next: number };
         db.prepare("INSERT INTO versions (trip, seq, data) VALUES (?, ?, ?)").run(trip.id, next, previous.data);
         db.prepare("DELETE FROM versions WHERE trip = ? AND seq <= ?").run(trip.id, next - KEEP_VERSIONS);
       }
-      db.prepare("INSERT INTO trips (id, owner, data, expires) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, expires = excluded.expires")
-        .run(trip.id, owner, seal(trip, `trip:${trip.id}`), expiresFor(trip));
+      db.prepare("INSERT INTO trips (id, owner, data, expires, workspace, version_of) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, expires = excluded.expires")
+        .run(trip.id, owner, seal(trip, `trip:${trip.id}`), expiresFor(trip), config.WORKSPACE, trip.versionOf ?? null);
     });
   },
   undoable: (id: string) => (db.prepare("SELECT COUNT(*) AS n FROM versions WHERE trip = ?").get(id) as { n: number }).n,
@@ -126,7 +146,10 @@ export const trips = {
       return Trip.parse(unseal(last.data, `trip:${id}`));
     });
   },
-  delete: (id: string) => db.prepare("DELETE FROM trips WHERE id = ?").run(id),
+  /** The "what if" versions of a main plan, oldest first. */
+  versionsOf: (id: string) => (db.prepare("SELECT id FROM trips WHERE version_of = ? ORDER BY rowid").all(id) as { id: string }[]).map((r) => r.id),
+  /** Deleting a main plan takes its versions with it. */
+  delete: (id: string) => db.prepare("DELETE FROM trips WHERE id = ? OR version_of = ?").run(id, id),
 };
 
 export const jobs = {

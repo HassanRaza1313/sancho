@@ -4,15 +4,15 @@ import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { addAlternatives, applyOp, audit } from "../shared/engine.ts";
-import { Op } from "../shared/types.ts";
+import { addAlternatives, applyOp, audit, promoteVersion } from "../shared/engine.ts";
+import { Op, type Trip } from "../shared/types.ts";
 import { PlanningError, findAlternatives, planTrip, revisePlan } from "./agent.ts";
-import { canPlan, checklist, config, productionProblems } from "./config.ts";
+import { canPlan, checklist, config, productionProblems, publicConfig } from "./config.ts";
 import { runIntake } from "./intake.ts";
 import { busy, closeInterrupted, startJob, watch, type Emit } from "./jobs.ts";
-import { collectPhotos, findPhoto, photosForPlaces } from "./photos.ts";
+import { collectMedia, findPhoto, photosForPlaces } from "./photos.ts";
 import { clearSession, sameOriginWrites, securityHeaders, sessionOf } from "./security.ts";
-import { allow, close, jobs, sessions, sweep, trips } from "./store.ts";
+import { allow, close, jobs, sessions, sweep, trips, tx } from "./store.ts";
 
 const problems = productionProblems();
 if (problems.length) {
@@ -42,7 +42,7 @@ function log(level: "info" | "error", detail: unknown) {
 function friendly(err: unknown) {
   if (err instanceof PlanningError || err instanceof HttpError) return err.message;
   log("error", err);
-  if (err instanceof Anthropic.AuthenticationError) return "Sancho's planning service isn't set up correctly. The site owner has been told.";
+  if (err instanceof Anthropic.AuthenticationError) return "The planning service isn't set up correctly. The site owner has been told.";
   if (err instanceof Anthropic.RateLimitError) return "I'm very busy right now. Please try again in a minute.";
   if (err instanceof Anthropic.APIConnectionError) return "I couldn't reach my planning service. Please try again.";
   return "Something went wrong on my side. Please try again.";
@@ -84,7 +84,7 @@ async function converse(owner: string, message: string, editingId: string | unde
     const current = (editingId ?? session.tripId) ? trips.get((editingId ?? session.tripId)!) : undefined;
     if (current && current.owner === owner) {
       const { trip, changes } = await revisePlan(client, current.trip, message, onStatus);
-      trip.photos = { ...trip.photos, ...(await collectPhotos(trip)) };
+      Object.assign(trip, await collectMedia(trip));
       trips.save(trip, owner);
       emit({ type: "trip", trip, undoable: trips.undoable(trip.id) });
       say(changes.length ? `Done. ${changes.join(". ")}.` : "Done. Nothing else needed to change.");
@@ -104,7 +104,7 @@ async function converse(owner: string, message: string, editingId: string | unde
     onStatus("Sketching out your days");
     const trip = await planTrip(client, intake.brief, randomUUID(), onStatus);
     onStatus("Picking the photos");
-    trip.photos = await collectPhotos(trip);
+    Object.assign(trip, await collectMedia(trip));
     trips.save(trip, owner);
     session.tripId = trip.id;
     session.rounds = 0;
@@ -117,9 +117,24 @@ async function converse(owner: string, message: string, editingId: string | unde
   }
 }
 
+const MAX_VERSIONS = 2; // plus the main plan: three to compare, never a pile
+
+/** A "what if" version: the same trip re-planned around one change, saved beside the main plan. */
+async function makeVersion(owner: string, main: Trip, wish: string, emit: Emit) {
+  const onStatus = (text: string) => emit({ type: "status", text });
+  onStatus("Trying out your idea");
+  const { trip } = await revisePlan(new Anthropic(), main, wish, onStatus, randomUUID());
+  const version: Trip = { ...trip, versionOf: main.id, label: wish.length > 40 ? `${wish.slice(0, 39)}…` : wish };
+  Object.assign(version, await collectMedia(version));
+  trips.save(version, owner);
+  emit({ type: "version", trip: version });
+}
+
 const MessageBody = z.object({ message: z.string().trim().min(1).max(2000), tripId: z.uuid().optional() });
 const AltBody = z.object({ dayId: z.string().max(100), itemId: z.string().max(100), request: z.string().trim().min(1).max(500) });
 const OpBody = z.union([z.object({ undo: z.literal(true) }), Op]);
+const VersionBody = z.object({ wish: z.string().trim().min(1).max(300) });
+const PromoteBody = z.object({ versionId: z.uuid() });
 
 const app = express();
 app.disable("x-powered-by");
@@ -132,7 +147,7 @@ app.use("/api", express.json({ limit: "100kb" }), sameOriginWrites, (_req, res, 
 
 app.get("/healthz", (_req, res) => void res.json({ ok: true, busy: busy() }));
 
-app.get("/api/status", (_req, res) => void res.json({ live: canPlan }));
+app.get("/api/status", (_req, res) => void res.json(publicConfig));
 
 /** Restores the conversation after a reload, including a plan still being built. */
 app.get("/api/session", (req, res) => {
@@ -256,11 +271,50 @@ app.post("/api/trips/:id/copy", (req, res) => {
   if (!found) throw new HttpError(404, "I couldn't find that trip.");
   const owner = sessionOf(req, res, true)!;
   limit(`copy:${owner}`, 20, HOUR, "That's a lot of copies. Please try again later.");
-  const copy = { ...found.trip, id: randomUUID(), booked: [] };
+  const { versionOf: _v, label: _l, ...plan } = found.trip;
+  const copy = { ...plan, id: randomUUID(), booked: [] };
   trips.save(copy, owner);
   const session = sessions.get(owner);
   sessions.save(owner, { ...session, tripId: copy.id });
   res.status(201).json({ id: copy.id });
+});
+
+/** The main plan and its versions, so they can be compared side by side. */
+app.get("/api/trips/:id/versions", (req, res) => {
+  const found = trips.get(tripId(req));
+  if (!found) throw new HttpError(404, "I couldn't find that trip.");
+  const mainId = found.trip.versionOf ?? found.trip.id;
+  const family = [mainId, ...trips.versionsOf(mainId)].flatMap((id) => trips.get(id)?.trip ?? []);
+  res.json({ trips: family });
+});
+
+app.post("/api/trips/:id/versions", (req, res) => {
+  const body = VersionBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "Tell me what you'd like to try, in up to 300 characters.");
+  if (!canPlan) throw new HttpError(503, "Live planning isn't set up on this server yet.");
+  const { owner, trip } = owned(req, res);
+  if (trip.versionOf) throw new HttpError(409, "Try ideas from your main plan.");
+  if (trips.versionsOf(trip.id).length >= MAX_VERSIONS) throw new HttpError(409, "You have two ideas already. Delete one to try another.");
+  if (jobs.active(owner)) throw new HttpError(409, "I'm still working on your last request. One moment.");
+  limit(`msg:${owner}`, config.MESSAGES_PER_HOUR, HOUR, "You've tried a lot of ideas. Please take a breather and try again in a little while.");
+  limit("msg-day", config.MESSAGES_PER_DAY, 24 * HOUR, "Planning is fully booked for today. Please come back tomorrow.");
+  const jobId = startJob(owner, (emit) => makeVersion(owner, trip, body.data.wish, emit), friendly);
+  res.status(202).json({ jobId });
+});
+
+/** Makes a version the main plan. The old main plan becomes a version, so nothing is lost. */
+app.post("/api/trips/:id/promote", (req, res) => {
+  const body = PromoteBody.safeParse(req.body);
+  if (!body.success) throw new HttpError(400, "That change wasn't valid.");
+  const { id, owner, trip } = owned(req, res);
+  const alt = trips.get(body.data.versionId);
+  if (!alt || alt.owner !== owner || alt.trip.versionOf !== id) throw new HttpError(409, "That version has changed. Refresh to see the latest.");
+  const [main, old] = promoteVersion(trip, alt.trip);
+  tx(() => {
+    trips.save(main, owner, false);
+    trips.save(old, owner, false);
+  });
+  res.json({ trip: main, canEdit: true, undoable: 0 });
 });
 
 app.delete("/api/trips/:id", (req, res) => {
