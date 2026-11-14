@@ -175,7 +175,7 @@ export async function runAgent<T>(client: Client, opts: RunOptions<T>): Promise<
 const PLANNER_SYSTEM = `You are ${config.BRAND_NAME}, an expert AI travel planner. You turn a traveller's brief into a complete plan they can book and follow, and you deliver it by calling submit_trip.
 
 Research before you plan:
-- Use search_flights for flights and search_hotels for hotels. Use web_search for sights, restaurants, opening hours, trains and buses.
+- Use search_flights for flights and search_hotels for hotels. Give every flight leg its fromCode and toCode. Use web_search for sights, restaurants, opening hours, trains and buses.
 - For travel within one country, or short hops, compare train, bus and car with flying, and offer each that makes sense as a leg option with its real door-to-door tradeoff.
 - Use geocode for coordinates of every stop. Use travel_time for the longer hops.
 - Use weather for the trip's dates. Say in the day's weather field when it is last year's weather rather than a forecast.

@@ -30,6 +30,7 @@ const Env = z.object({
   BOOKING_AFFILIATE_ID: z.string().regex(/^\w+$/).optional(),
   AGODA_AFFILIATE_ID: z.string().regex(/^\w+$/).optional(),
   GETYOURGUIDE_PARTNER_ID: z.string().regex(/^\w+$/).optional(),
+  TRAVELPAYOUTS_MARKER: z.string().regex(/^\d+$/, "is the number at the top right of your Travelpayouts account").optional(),
 });
 
 // A blank line in .env, like `PUBLIC_ORIGIN=`, means "not set", not "set to nothing".
@@ -48,7 +49,7 @@ export const canPlan = Boolean(config.ANTHROPIC_API_KEY || config.ANTHROPIC_AUTH
 export const publicConfig = {
   live: canPlan,
   brand: { name: config.BRAND_NAME, accent: config.BRAND_ACCENT ?? null },
-  affiliates: { booking: config.BOOKING_AFFILIATE_ID, agoda: config.AGODA_AFFILIATE_ID, getyourguide: config.GETYOURGUIDE_PARTNER_ID },
+  affiliates: { booking: config.BOOKING_AFFILIATE_ID, agoda: config.AGODA_AFFILIATE_ID, getyourguide: config.GETYOURGUIDE_PARTNER_ID, travelpayouts: config.TRAVELPAYOUTS_MARKER },
 };
 
 /** Production must never run without its safeguards. Returns what's missing, in plain words. */

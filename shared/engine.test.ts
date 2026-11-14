@@ -123,6 +123,30 @@ test("affiliate ids tag only their own partner's links", () => {
   assert.ok(bookingSteps(trip, ids).find((s) => s.id === "stay-1")!.url.includes("aid=123"));
 });
 
+test("with partner ids, every booking earns: own links are kept as a second option", () => {
+  const t = clone(trip);
+  t.legs[0].fromCode = "LON";
+  t.legs[0].toCode = "LIS";
+  t.stays[0].options[0].bookUrl = "https://www.google.com/travel/hotels/x";
+  t.days[1].items[1].bookUrl = "https://tickets.example.org/jeronimos";
+  const steps = bookingSteps(t, { booking: "1", getyourguide: "2", travelpayouts: "3" });
+  const by = (id: string) => steps.find((s) => s.id === id)!;
+  assert.equal(by("leg-out").url, "https://www.aviasales.com/search/LON1604LIS2?marker=3");
+  assert.match(by("stay-1").url, /booking\.com.*aid=1/);
+  assert.equal(by("stay-1").ownUrl, "https://www.google.com/travel/hotels/x");
+  assert.match(by("d2-monastery").url, /getyourguide\.com\/s\/\?q=.*partner_id=2/);
+  assert.equal(by("d2-monastery").ownUrl, "https://tickets.example.org/jeronimos");
+  assert.ok(!by("leg-back").url.includes("aviasales")); // no airport codes, so no guessed route
+});
+
+test("without partner ids, nothing changes", () => {
+  const t = clone(trip);
+  t.stays[0].options[0].bookUrl = "https://www.google.com/travel/hotels/x";
+  const stay = bookingSteps(t).find((s) => s.id === "stay-1")!;
+  assert.equal(stay.url, "https://www.google.com/travel/hotels/x");
+  assert.equal(stay.ownUrl, undefined);
+});
+
 test("a stop overlapping a journey between cities is caught", () => {
   const t = clone(trip);
   t.legs.splice(1, 0, {

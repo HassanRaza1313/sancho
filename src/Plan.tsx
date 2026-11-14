@@ -415,6 +415,7 @@ function Book({ trip, canEdit, onChange }: Edit) {
                 <span>
                   <strong>{s.title}</strong>
                   <small>{dayName(s.when.slice(0, 10))} · {s.detail} · <Price amount={s.cost} currency={trip.currency} basis={s.basis} /></small>
+                  {s.ownUrl && <small><a href={s.ownUrl} target="_blank" rel="noreferrer noopener">Or book on {hostOf(s.ownUrl)}</a></small>}
                 </span>
               </label>
               {/* One bright button at a time: the next thing to book. */}

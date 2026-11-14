@@ -83,6 +83,8 @@ const Leg = z.object({
   id: z.string(),
   from: z.string(),
   to: z.string(),
+  fromCode: z.string().regex(/^[A-Z]{3}$/).optional().describe("IATA city or airport code of from, for flights, e.g. LON"),
+  toCode: z.string().regex(/^[A-Z]{3}$/).optional().describe("IATA city or airport code of to, for flights, e.g. LIS"),
   selectedId: z.string(),
   options: z.array(TransportOption).min(1),
 });

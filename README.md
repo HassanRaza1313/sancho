@@ -63,6 +63,8 @@ Booking happens on provider sites. Sancho never takes payment, so it never becom
 
 Agencies and companies can run their own copy: set `BRAND_NAME`, `BRAND_ACCENT` and your partner ids in `.env` (see `.env.example`). Every stored trip carries a `WORKSPACE` tag, so several brands can later share one server without a data migration. Partner ids only tag links to that partner; they never change rankings.
 
+**Earning on bookings.** Join each programme once and paste its id into `.env`; links are then built per trip, so there's nothing to paste per destination. With `BOOKING_AFFILIATE_ID` set, every stay opens on Booking.com with the dates filled in. With `GETYOURGUIDE_PARTNER_ID`, every ticket opens on GetYourGuide. With `TRAVELPAYOUTS_MARKER`, flights open on Aviasales. Any link the planner found on another site stays on the booking list as a second option.
+
 ## Read more
 
 - [Architecture and scaling](docs/ARCHITECTURE.md)

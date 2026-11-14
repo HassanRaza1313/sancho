@@ -357,8 +357,45 @@ export type BookingStep = {
   when: string;
   cost: number;
   url: string;
+  /** The provider's own page, when the main link goes through a partner instead. */
+  ownUrl?: string;
   basis: "quote" | "estimate";
 };
+
+/** Partner ids a deployment earns commission with. They never change which options are recommended. */
+export type AffiliateIds = { booking?: string; agoda?: string; getyourguide?: string; travelpayouts?: string };
+
+const AFFILIATE_PARAMS: [host: string, key: keyof AffiliateIds, param: string][] = [
+  ["booking.com", "booking", "aid"],
+  ["agoda.com", "agoda", "cid"],
+  ["getyourguide.com", "getyourguide", "partner_id"],
+  ["aviasales.com", "travelpayouts", "marker"],
+];
+
+const partnerFor = (raw: string, ids: AffiliateIds) => {
+  const host = new URL(raw).hostname.replace(/^www\./, "");
+  return AFFILIATE_PARAMS.find(([domain, key]) => ids[key] && (host === domain || host.endsWith(`.${domain}`)));
+};
+
+export function withAffiliate(raw: string, ids: AffiliateIds) {
+  const partner = partnerFor(raw, ids);
+  if (!partner) return raw;
+  const url = new URL(raw);
+  url.searchParams.set(partner[2], ids[partner[1]]!);
+  return url.toString();
+}
+
+/**
+ * The link that earns commission when one exists, else the best plain link. A provider link that no partner
+ * covers is kept as `ownUrl`, so the traveller can still use it.
+ */
+function pick(found: string | undefined, partner: string | undefined, fallback: string, ids: AffiliateIds) {
+  if (found && partnerFor(found, ids)) return { url: withAffiliate(found, ids) };
+  if (partner) return { url: withAffiliate(partner, ids), ownUrl: found };
+  return { url: found ?? fallback };
+}
+
+const ddmm = (date: string) => date.slice(8, 10) + date.slice(5, 7);
 
 /** Every booking from leaving home to getting back, in the order they happen. */
 export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] {
@@ -366,6 +403,14 @@ export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] 
   const steps: BookingStep[] = [
     ...trip.legs.map((l): BookingStep => {
       const o = selectedOption(l);
+      const day = o.depart.slice(0, 10);
+      // shortcut: Aviasales' route code counts adults only, so children are added on its page; use the Travelpayouts search API to price families exactly.
+      const aviasales = o.mode === "flight" && ids.travelpayouts && l.fromCode && l.toCode
+        ? `https://www.aviasales.com/search/${l.fromCode}${ddmm(day)}${l.toCode}${Math.min(9, trip.party.adults)}`
+        : undefined;
+      const fallback = o.mode === "flight"
+        ? `https://www.google.com/travel/flights?q=${encodeURIComponent(`flights ${l.from} to ${l.to} ${day}`)}`
+        : search(`${o.carrier} ${o.mode} ${l.from} to ${l.to} ${day} tickets`);
       return {
         id: l.id,
         kind: "transport",
@@ -373,15 +418,14 @@ export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] 
         detail: `${o.carrier} ${o.mode}, ${o.travelClass}`,
         when: o.depart,
         cost: o.price,
-        url: o.bookUrl ?? (o.mode === "flight"
-          ? `https://www.google.com/travel/flights?q=${encodeURIComponent(`flights ${l.from} to ${l.to} ${o.depart.slice(0, 10)}`)}`
-          : search(`${o.carrier} ${o.mode} ${l.from} to ${l.to} ${o.depart.slice(0, 10)} tickets`)),
+        ...pick(o.bookUrl, aviasales, fallback, ids),
         basis: o.priceBasis,
       };
     }),
     ...trip.stays.map((s): BookingStep => {
       const h = selectedHotel(s);
       const params = new URLSearchParams({ ss: `${h.name}, ${s.city}`, checkin: s.checkIn, checkout: s.checkOut, group_adults: String(trip.party.adults), group_children: String(trip.party.children) });
+      const booking = `https://www.booking.com/searchresults.html?${params}`;
       return {
         id: s.id,
         kind: "stay",
@@ -389,45 +433,29 @@ export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] 
         detail: `${nights(s)} ${nights(s) === 1 ? "night" : "nights"} in ${s.city}`,
         when: `${s.checkIn}T15:00`,
         cost: h.nightly * nights(s),
-        url: h.bookUrl ?? `https://www.booking.com/searchresults.html?${params}`,
+        ...pick(h.bookUrl, ids.booking ? booking : undefined, booking, ids),
         basis: h.priceBasis,
       };
     }),
     ...trip.days.flatMap((d) =>
       d.items
         .filter((i) => i.kind === "activity" && (i.fixed || i.bookUrl))
-        .map((i): BookingStep => ({
-          id: i.id,
-          kind: "ticket",
-          title: i.title,
-          detail: i.fixed ? "Timed entry" : "Tickets",
-          when: `${d.date}T${i.start}`,
-          cost: i.cost,
-          url: i.bookUrl ?? i.sourceUrl ?? search(`${i.title} tickets`),
-          basis: i.priceBasis,
-        })),
+        .map((i): BookingStep => {
+          const gyg = ids.getyourguide ? `https://www.getyourguide.com/s/?q=${encodeURIComponent(`${i.title} ${cityOf(trip, d)}`)}` : undefined;
+          return {
+            id: i.id,
+            kind: "ticket",
+            title: i.title,
+            detail: i.fixed ? "Timed entry" : "Tickets",
+            when: `${d.date}T${i.start}`,
+            cost: i.cost,
+            ...pick(i.bookUrl, gyg, i.sourceUrl ?? search(`${i.title} tickets`), ids),
+            basis: i.priceBasis,
+          };
+        }),
     ),
   ];
-  return steps.sort((a, b) => a.when.localeCompare(b.when)).map((s) => ({ ...s, url: withAffiliate(s.url, ids) }));
-}
-
-/** Partner ids a deployment earns commission with. They never change which options are recommended. */
-export type AffiliateIds = { booking?: string; agoda?: string; getyourguide?: string };
-
-const AFFILIATE_PARAMS: [host: string, key: keyof AffiliateIds, param: string][] = [
-  ["booking.com", "booking", "aid"],
-  ["agoda.com", "agoda", "cid"],
-  ["getyourguide.com", "getyourguide", "partner_id"],
-];
-
-export function withAffiliate(raw: string, ids: AffiliateIds) {
-  const url = new URL(raw);
-  const host = url.hostname.replace(/^www\./, "");
-  for (const [domain, key, param] of AFFILIATE_PARAMS) {
-    const id = ids[key];
-    if (id && (host === domain || host.endsWith(`.${domain}`))) url.searchParams.set(param, id);
-  }
-  return url.toString();
+  return steps.sort((a, b) => a.when.localeCompare(b.when));
 }
 
 /** One entry point for every edit, shared by the browser (instant feedback) and the server (the source of truth). */
