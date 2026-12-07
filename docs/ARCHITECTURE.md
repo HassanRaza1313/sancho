@@ -15,6 +15,8 @@ Welcome, Chat, Plan  ──► /api/messages ──► job queue ──► intak
 
 - **One engine, two places.** `shared/engine.ts` holds every rule: timings, budget, swaps, checks. The browser runs it for instant feedback; the server runs the same code as the source of truth.
 - **The model proposes, code verifies.** The planner's output is validated with Zod, checked by the engine, and traced to real sources before anyone sees it.
+- **Versions are rows, not copies inside a trip.** An idea is its own trip row with a `version_of` column pointing at the main plan, so undo on either one never disturbs the other. Promoting swaps the two plans' contents and keeps the ids, so the shared link always shows the chosen plan.
+- **Ready for several brands.** Every trip row carries a `workspace` tag from `WORKSPACE`, so hosting several agencies on one server later is a query change, not a migration.
 - **Plans are background jobs.** A message returns a job id at once. Progress events are stored, so a locked phone or a reload resumes exactly where it left off.
 
 ## Capacity today
@@ -50,4 +52,4 @@ Booking.com-scale traffic also needs multi-region deployment and dedicated opera
 | `server/store.ts` | Database, encryption, retention and rate limits |
 | `server/security.ts` | Headers, origin checks and session cookies |
 | `server/config.ts` | Settings, validated at start-up |
-| `src/` | The web app |
+| `src/` | The web app. `Versions.tsx` holds the version bar, idea sheet and compare view; `Trailer.tsx` the trip trailer |
