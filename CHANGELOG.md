@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+**New**
+
+- **Use on another device:** a one-time link carries the chat and trips to another phone or laptop, with no account.
+- **Your own booking links:** `LINK_FLIGHT`, `LINK_TRAIN`, `LINK_BUS`, `LINK_STAY` and `LINK_TICKET` send bookings to an agency's system or any partner.
+- **Operator page:** `/admin` lists a workspace's trips when `ADMIN_TOKEN` is set. No chats or diets.
+- **Two-city demo:** the sample now runs from Lisbon to Porto by train.
+- Flight links carry children and the cabin. Journeys in the booking list show a train, bus, car or ferry icon.
+- Journey tests over HTTP and in a browser, and CI that also builds and runs the Docker image.
+
+**Fixed**
+
+- Erasing your data while a plan was being made crashed the server for everyone, and could save the chat again.
+- A new idea on a freshly planned trip didn't appear until the page was reloaded.
+- Making several quick edits could undo one of them.
+- Edits made while a chat request was replanning the trip were silently overwritten.
+- A booked tick stayed on after switching to a different hotel or journey, or promoting an idea.
+- Removing a highlighted stop could make the next chat request fail, and the highlight stayed on show.
+- The hotel in the next city was listed before the journey there.
+- Every small database write waited for the disk, slowing everyone on a slow drive.
+- Updated Vite to fix a critical vulnerability in its development server.
+
 ## 1.0.2 (25 December 2026)
 
 Documentation only. The app is unchanged.

@@ -1,0 +1,70 @@
+# Everything that must hold before a change is merged: unit tests, whole journeys through the real server, the same
+# journeys in a browser, and a Docker image that builds, starts safely and keeps its data.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:journeys
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t sancho .
+      - name: Refuses to start without its safeguards
+        run: |
+          if docker run --rm sancho > out.txt 2>&1; then echo "started without DATA_KEY"; exit 1; fi
+          grep "DATA_KEY is required" out.txt
+      - name: Starts, serves the app as an ordinary user, and keeps data across a restart
+        run: |
+          key=$(openssl rand -base64 32)
+          start() {
+            docker run -d --name sancho -p 5180:5180 -v sancho-data:/data -e DATA_KEY="$key" -e PUBLIC_ORIGIN=http://localhost:5180 -e ANTHROPIC_API_KEY=unused sancho
+            timeout 60 sh -c 'until curl -sf localhost:5180/healthz; do sleep 1; done' || { docker logs sancho; exit 1; }
+          }
+          start
+          test "$(docker exec sancho id -un)" = node
+          curl -sf localhost:5180/ | grep -q '<div id="root">'
+          curl -sfI localhost:5180/ | grep -qi 'content-security-policy: .*script-src .self.'
+          # A cookie from before the restart must still be recognised after it. The planning call itself fails: the key is fake.
+          cookie=$(curl -sf -D - -o /dev/null -X POST localhost:5180/api/messages -H 'content-type: application/json' -d '{"message":"Lisbon"}' | grep -i '^set-cookie' | sed 's/^[^:]*: //; s/;.*//')
+          docker stop -t 30 sancho && docker rm sancho
+          start
+          curl -sf localhost:5180/api/session -H "cookie: $cookie" | grep -q '"text":"Lisbon"'

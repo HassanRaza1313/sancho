@@ -10,7 +10,9 @@
     "dev": "tsx --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/index.ts",
     "build": "tsc --noEmit && vite build",
     "start": "tsx --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/index.ts --prod",
-    "test": "tsx --disable-warning=ExperimentalWarning --env-file=test.env --test \"shared/*.test.ts\" \"server/*.test.ts\""
+    "test": "tsx --disable-warning=ExperimentalWarning --env-file=test.env --test \"shared/*.test.ts\" \"server/*.test.ts\"",
+    "test:journeys": "tsx --disable-warning=ExperimentalWarning --env-file=test.env --test \"e2e/*.test.ts\"",
+    "test:browser": "npm run build && playwright test"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.3.0",
@@ -23,6 +25,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

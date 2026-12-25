@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyOp, audit, bookingSteps, diffTrips, promoteVersion, removeItem, route, selectHotel, stats, swapItem, toMin, totals, withAffiliate } from "./engine.ts";
+import { applyOp, audit, bookingSteps, diffTrips, fillLink, moments, promoteVersion, removeItem, route, selectHotel, stats, swapItem, toMin, totals, withAffiliate } from "./engine.ts";
+import { sampleRoute } from "./sampleRoute.ts";
 import { sampleTrip as trip } from "./sampleTrip.ts";
 import type { Trip } from "./types.ts";
 
@@ -137,6 +138,70 @@ test("with partner ids, every booking earns: own links are kept as a second opti
   assert.match(by("d2-monastery").url, /getyourguide\.com\/s\/\?q=.*partner_id=2/);
   assert.equal(by("d2-monastery").ownUrl, "https://tickets.example.org/jeronimos");
   assert.ok(!by("leg-back").url.includes("aviasales")); // no airport codes, so no guessed route
+});
+
+test("flight searches carry the whole family and the cabin", () => {
+  const t = clone(trip);
+  Object.assign(t.legs[0], { fromCode: "LON", toCode: "LIS" });
+  const flight = () => bookingSteps(t, { travelpayouts: "3" })[0].url;
+  t.party = { adults: 2, children: 1 };
+  assert.equal(flight(), "https://www.aviasales.com/search/LON1604LIS21?marker=3");
+  t.legs[0].options[0].travelClass = "Business";
+  assert.equal(flight(), "https://www.aviasales.com/search/LON1604LISc21?marker=3");
+  t.party = { adults: 8, children: 4 }; // one search holds nine people
+  assert.match(flight(), /LISc81\?/);
+  assert.match(new URL(bookingSteps(t)[0].url).searchParams.get("q")!, /8 adults 4 children/);
+});
+
+test("an operator's own booking links come first, and fall back when a booking lacks a detail", () => {
+  const t = clone(trip);
+  t.party = { adults: 2, children: 1 };
+  t.stays[0].options[0].name = "Bed & Breakfast?cid=9#x"; // must stay a value, never become part of the address
+  t.stays[0].options[0].bookUrl = "https://hotel.example/own";
+  const links = {
+    stay: "https://agency.example/hotels?hotel={name}&in={checkIn}&out={checkOut}&pax={adults}-{children}",
+    flight: "https://agency.example/air/{fromCode}-{toCode}/{date}",
+  };
+  const by = (id: string) => bookingSteps(t, { booking: "1" }, links).find((s) => s.id === id)!;
+  const stay = new URL(by("stay-1").url);
+  assert.equal(stay.searchParams.get("hotel"), "Bed & Breakfast?cid=9#x");
+  assert.equal(stay.searchParams.get("pax"), "2-1");
+  assert.equal(stay.searchParams.has("cid"), false);
+  assert.equal(by("stay-1").ownUrl, "https://hotel.example/own");
+  assert.match(by("leg-out").url, /google\.com\/travel\/flights/, "no airport codes, so no half-filled agency link");
+  Object.assign(t.legs[0], { fromCode: "LON", toCode: "LIS" });
+  assert.equal(by("leg-out").url, "https://agency.example/air/LON-LIS/2027-04-16");
+});
+
+test("a partner link that wraps the real address survives being unwrapped", () => {
+  const url = fillLink("https://tp.example/r?marker=1&u=https%3A%2F%2Ftrains.example%2Fsearch%3Ffrom%3D{from}%26to%3D{to}&x={date}", { from: "São Bento & Porto", to: "Lisbon", date: "2027-04-19" })!;
+  const outer = new URL(url);
+  assert.equal(outer.searchParams.get("x"), "2027-04-19");
+  const inner = new URL(outer.searchParams.get("u")!);
+  assert.equal(inner.host, "trains.example");
+  assert.equal(inner.searchParams.get("from"), "São Bento & Porto");
+  assert.equal(inner.searchParams.get("to"), "Lisbon");
+});
+
+test("the Lisbon to Porto demo is a plan I'd stand behind: no clashes, a bed every night, in budget, however you swap it", () => {
+  assert.deepEqual(audit(sampleRoute), []);
+  assert.deepEqual(route(sampleRoute).map((r) => [r.city, r.nights]), [["Lisbon", 3], ["Porto", 2]]);
+  assert.deepEqual(bookingSteps(sampleRoute).map((s) => s.id), ["leg-out", "stay-1", "d2-monastery", "d3-pena", "leg-north", "stay-2", "d5-lello", "leg-home"]);
+  for (const day of sampleRoute.days) {
+    for (const item of day.items) {
+      for (const alt of item.alternatives) {
+        const next = applyOp(sampleRoute, { op: "swap", dayId: day.id, itemId: item.id, altId: alt.id }).trip;
+        const errors = audit(next).filter((i) => i.severity === "error").map((i) => i.message);
+        assert.deepEqual(errors, [], `${item.title} → ${alt.title}`);
+      }
+    }
+  }
+});
+
+test("a highlight goes when its stop does", () => {
+  assert.equal(moments(trip).length, 3);
+  const without = removeItem(trip, "day-3", "d3-pena").trip;
+  assert.deepEqual(moments(without).map((m) => m.itemId), ["d2-breakfast", "d3-regaleira"]);
 });
 
 test("without partner ids, nothing changes", () => {

@@ -4,9 +4,12 @@ import { applyOp, promoteVersion, type Change } from "../shared/engine.ts";
 import type { ChatEvent, Op, Photo, Question, Trip } from "../shared/types.ts";
 import * as api from "./api.ts";
 import { Chat, Welcome, type Message } from "./Chat.tsx";
+import { JoinPrompt } from "./Handover.tsx";
 import { Plan, type PlanTab } from "./Plan.tsx";
 
 type Destination = { name: string; photo: Photo | null };
+
+const joinCode = () => /^#join=([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -28,6 +31,9 @@ export function App() {
   const [family, setFamily] = useState<Trip[]>([]);
   const [trying, setTrying] = useState(false);
   const [comparing, setComparing] = useState(false);
+  const [joining, setJoining] = useState(joinCode);
+  const queue = useRef(Promise.resolve());
+  const waiting = useRef(0);
   const stopFollowing = useRef<() => void>(() => {});
 
   const say = (text: string) => setMessages((m) => [...m, { role: "agent", text }]);
@@ -47,6 +53,13 @@ export function App() {
     }
   };
 
+  // A handover link pasted into an open tab only changes the part after the #, which doesn't reload the page.
+  useEffect(() => {
+    const onHash = () => setJoining(joinCode());
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
+
   // Edits made to the trip on screen show up in the compare view too.
   useEffect(() => {
     if (trip) setFamily((f) => f.map((t) => (t.id === trip.id ? trip : t)));
@@ -62,13 +75,12 @@ export function App() {
       setView("plan"); // the wait is the first taste of the trip, so show it rather than a chat log
     }
     if (event.type === "version") {
-      setFamily((f) => [...f, event.trip]);
-      setComparing(true);
+      void loadFamily(event.trip.versionOf!).then(() => setComparing(true));
       say(`Your idea is ready: "${event.trip.label}". Here's how it compares.`);
     }
     if (event.type === "trip") {
       show({ trip: event.trip, canEdit: true, undoable: event.undoable });
-      setFamily((f) => (f.some((t) => t.id === event.trip.id) ? f : []));
+      setFamily((f) => (f.some((t) => t.id === event.trip.id) ? f : [event.trip]));
       setLastChange(null);
       setDestination(null);
       setView("plan");
@@ -143,6 +155,31 @@ export function App() {
     }
   };
 
+  /**
+   * Edits reach the server one at a time, in order. Its answer is shown only once nothing newer is waiting, so a
+   * slow reply can't undo what the traveller has done since. If one is refused, the server's copy is the truth.
+   */
+  const persist = (id: string, op: Op | { undo: true }) => {
+    waiting.current++;
+    const showIfCurrent = (saved: api.Loaded) => {
+      setTrip((t) => (t?.id === id ? saved.trip : t));
+      setUndoable(saved.undoable);
+    };
+    queue.current = queue.current.then(async () => {
+      try {
+        const saved = await api.applyChange(id, op);
+        if (waiting.current === 1) showIfCurrent(saved);
+      } catch (err) {
+        setLastChange(null);
+        setNotice((err as Error).message);
+        await api.getTrip(id).then(showIfCurrent, () => {});
+      } finally {
+        waiting.current--;
+      }
+    });
+    return queue.current;
+  };
+
   /** Applies an edit instantly with the shared engine, then lets the server confirm it. */
   const change = async (op: Op) => {
     if (!trip) return;
@@ -150,15 +187,7 @@ export function App() {
     setTrip(next);
     setLastChange(change);
     if (trip.sample) return setSampleHistory((h) => [...h, trip]);
-    try {
-      const saved = await api.applyChange(trip.id, op);
-      setTrip(saved.trip);
-      setUndoable(saved.undoable);
-    } catch (err) {
-      setTrip(trip); // put it back exactly as it was
-      setLastChange(null);
-      setNotice((err as Error).message);
-    }
+    await persist(trip.id, op);
   };
 
   const undo = async () => {
@@ -169,14 +198,7 @@ export function App() {
       if (previous) setTrip(previous);
       return setSampleHistory((h) => h.slice(0, -1));
     }
-    if (!undoable) return;
-    try {
-      const restored = await api.applyChange(trip.id, { undo: true });
-      setTrip(restored.trip);
-      setUndoable(restored.undoable);
-    } catch (err) {
-      setNotice((err as Error).message);
-    }
+    if (undoable || waiting.current) await persist(trip.id, { undo: true });
   };
 
   // ⌘Z / Ctrl+Z, like every Mac app. Text fields keep their own undo.
@@ -269,8 +291,9 @@ export function App() {
     if (!trip) return;
     try {
       const { id } = await api.copyTrip(trip.id);
-      show(await api.getTrip(id));
-      setFamily([]);
+      const copy = await api.getTrip(id);
+      show(copy);
+      setFamily([copy.trip]);
       say("It's yours now. Change anything you like.");
     } catch (err) {
       setNotice((err as Error).message);
@@ -310,6 +333,11 @@ export function App() {
     setNotice("Done. Everything you told me and every trip you made has been erased.");
   };
 
+  if (joining && ready) {
+    // Start again from a clean address: a reload loads the shared session exactly as a normal visit would.
+    const leave = () => location.replace(location.pathname);
+    return <JoinPrompt code={joining} onJoined={leave} onCancel={() => { history.replaceState(null, "", location.pathname); setJoining(null); }} />;
+  }
   if (!ready) return <main className="welcome" aria-busy="true" />;
 
   const banners = (
@@ -343,6 +371,7 @@ export function App() {
         hasTrip={Boolean(trip)}
         live={live}
         readOnly={Boolean(trip) && !canEdit}
+        canHandOver={live && !trip?.sample && (canEdit || messages.length > 0)}
         onSend={send}
         onNew={startOver}
         onForget={forget}

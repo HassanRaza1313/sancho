@@ -2,6 +2,7 @@ import { ArrowRight, ArrowUp, LoaderCircle, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Question } from "../shared/types.ts";
 import { site } from "./api.ts";
+import { Handover } from "./Handover.tsx";
 import { Picture } from "./Picture.tsx";
 import { Privacy } from "./Privacy.tsx";
 
@@ -142,6 +143,7 @@ export function Chat(props: {
   hasTrip: boolean;
   live: boolean;
   readOnly: boolean;
+  canHandOver: boolean;
   onSend: (m: string) => void;
   onNew: () => void;
   onForget: () => void;
@@ -203,6 +205,7 @@ export function Chat(props: {
         </button>
       </form>
       <footer className="rail-foot">
+        {props.canHandOver && <Handover className="rail-link" />}
         <Privacy onForget={props.onForget} className="rail-link" />
       </footer>
     </aside>

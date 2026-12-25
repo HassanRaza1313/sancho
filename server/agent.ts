@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { audit, diffTrips } from "../shared/engine.ts";
+import { audit, diffTrips, stillBooked } from "../shared/engine.ts";
 import { Item, TripBody, type Alternative, type Trip } from "../shared/types.ts";
 import { config } from "./config.ts";
 import { DATA_TOOLS } from "./tools.ts";
@@ -228,12 +228,14 @@ function checkTrip(input: unknown, known: Provenance, id: string): Finish<Trip> 
     }
   }
 
-  const orphan = body.highlights.find((h) => !ids.includes(h.itemId));
-  if (orphan) return { fix: `Highlight "${orphan.moment}" must use the id of a stop in the plan.` };
+  // A highlight whose stop has since been swapped or removed is dropped; only a plan with none left goes back.
+  const highlights = body.highlights.filter((h) => ids.includes(h.itemId));
+  if (!highlights.length) return { fix: "Every highlight must use the id of a stop in the plan." };
 
   const { whyNow, ...rest } = body;
   const trip: Trip = {
     ...rest,
+    highlights,
     ...(whyNow && known.has(whyNow.sourceUrl) ? { whyNow } : {}), // urgency without a real source is simply dropped
     id,
     booked: [],
@@ -294,7 +296,7 @@ export async function revisePlan(client: Client, trip: Trip, request: string, on
     onStatus,
     known,
   });
-  next.booked = id === trip.id ? trip.booked : [];
+  next.booked = stillBooked(trip, next);
   next.photos = trip.photos;
   next.clips = trip.clips;
   return { trip: next, changes: diffTrips(trip, next) };

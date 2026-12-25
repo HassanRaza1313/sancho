@@ -1,18 +1,18 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { addAlternatives, applyOp, audit, promoteVersion } from "../shared/engine.ts";
+import { addAlternatives, applyOp, audit, bookingSteps, promoteVersion, totals } from "../shared/engine.ts";
 import { Op, type Trip } from "../shared/types.ts";
 import { PlanningError, findAlternatives, planTrip, revisePlan } from "./agent.ts";
 import { canPlan, checklist, config, productionProblems, publicConfig } from "./config.ts";
 import { runIntake } from "./intake.ts";
 import { busy, closeInterrupted, startJob, watch, type Emit } from "./jobs.ts";
 import { collectMedia, findPhoto, photosForPlaces } from "./photos.ts";
-import { clearSession, sameOriginWrites, securityHeaders, sessionOf } from "./security.ts";
-import { allow, close, jobs, sessions, sweep, trips, tx } from "./store.ts";
+import { clearSession, isOperator, newDevice, sameOriginWrites, securityHeaders, sessionOf } from "./security.ts";
+import { allow, close, devices, durable, jobs, sessions, sweep, trips } from "./store.ts";
 
 const problems = productionProblems();
 if (problems.length) {
@@ -68,6 +68,12 @@ function limit(key: string, max: number, windowMs: number, message: string) {
   if (!allow(key, max, windowMs)) throw new HttpError(429, message);
 }
 
+/** Trips being replanned from chat right now. Other edits wait, so neither change overwrites the other. */
+const replanning = new Set<string>();
+const notReplanning = (id: string) => {
+  if (replanning.has(id)) throw new HttpError(409, "I'm changing this trip right now. Try that again in a moment.");
+};
+
 /** One message from the traveller: intake questions, a fresh plan, or an edit to their current plan. */
 async function converse(owner: string, message: string, editingId: string | undefined, emit: Emit) {
   const client = new Anthropic();
@@ -77,14 +83,20 @@ async function converse(owner: string, message: string, editingId: string | unde
     session.turns.push({ role: "assistant", content: text });
     emit({ type: "reply", text });
   };
+  // Erasing or restarting while I plan wins: nothing from this job may be saved afterwards.
+  const abandoned = () => !sessions.exists(owner) || !sessions.get(owner).turns.length;
   session.turns.push({ role: "user", content: message });
   sessions.save(owner, session);
+  let editing: string | undefined;
 
   try {
     const current = (editingId ?? session.tripId) ? trips.get((editingId ?? session.tripId)!) : undefined;
     if (current && current.owner === owner) {
+      replanning.add((editing = current.trip.id));
       const { trip, changes } = await revisePlan(client, current.trip, message, onStatus);
       Object.assign(trip, await collectMedia(trip));
+      if (abandoned()) return;
+      if (!trips.get(trip.id)) throw new HttpError(404, "That trip was deleted, so I stopped.");
       trips.save(trip, owner);
       emit({ type: "trip", trip, undoable: trips.undoable(trip.id) });
       say(changes.length ? `Done. ${changes.join(". ")}.` : "Done. Nothing else needed to change.");
@@ -105,6 +117,7 @@ async function converse(owner: string, message: string, editingId: string | unde
     const trip = await planTrip(client, intake.brief, randomUUID(), onStatus);
     onStatus("Picking the photos");
     Object.assign(trip, await collectMedia(trip));
+    if (abandoned()) return;
     trips.save(trip, owner);
     session.tripId = trip.id;
     session.rounds = 0;
@@ -113,7 +126,8 @@ async function converse(owner: string, message: string, editingId: string | unde
     const checked = open ? `${open} ${open === 1 ? "thing needs" : "things need"} a quick look.` : "I've checked it and everything fits.";
     say(`Here it is. ${checked} See anything you'd swap?`);
   } finally {
-    sessions.save(owner, session);
+    if (editing) replanning.delete(editing);
+    if (!abandoned()) sessions.save(owner, session);
   }
 }
 
@@ -126,6 +140,7 @@ async function makeVersion(owner: string, main: Trip, wish: string, emit: Emit) 
   const { trip } = await revisePlan(new Anthropic(), main, wish, onStatus, randomUUID());
   const version: Trip = { ...trip, versionOf: main.id, label: wish.length > 40 ? `${wish.slice(0, 39)}…` : wish };
   Object.assign(version, await collectMedia(version));
+  if (trips.get(main.id)?.owner !== owner) throw new HttpError(404, "That trip was deleted, so I stopped.");
   trips.save(version, owner);
   emit({ type: "version", trip: version });
 }
@@ -134,6 +149,7 @@ const MessageBody = z.object({ message: z.string().trim().min(1).max(2000), trip
 const AltBody = z.object({ dayId: z.string().max(100), itemId: z.string().max(100), request: z.string().trim().min(1).max(500) });
 const OpBody = z.union([z.object({ undo: z.literal(true) }), Op]);
 const VersionBody = z.object({ wish: z.string().trim().min(1).max(300) });
+const JoinBody = z.object({ code: z.string().regex(/^[\w-]{43}$/) });
 const PromoteBody = z.object({ versionId: z.uuid() });
 
 const app = express();
@@ -174,6 +190,57 @@ app.delete("/api/session", (req, res) => {
   if (owner) sessions.forget(owner);
   clearSession(res);
   res.status(204).end();
+});
+
+const HANDOVER_MS = 10 * 60_000;
+
+/** A one-time code that lets the traveller's other device into this session, instead of an account and a password. */
+app.post("/api/session/handover", (req, res) => {
+  const owner = sessionOf(req, res, false);
+  if (!owner) throw new HttpError(409, "There's nothing to take with you yet. Start a trip first.");
+  limit(`handover:${owner}`, 10, HOUR, "That's a lot of links. Please try again later.");
+  const code = randomBytes(32).toString("base64url");
+  devices.offer(owner, code, HANDOVER_MS);
+  res.status(201).json({ code, minutes: HANDOVER_MS / 60_000 });
+});
+
+app.post("/api/session/join", (req, res) => {
+  const body = JoinBody.safeParse(req.body);
+  const expired = "That link has expired or was already used. Make a new one on your other device.";
+  if (!body.success) throw new HttpError(410, expired);
+  limit(`join-ip:${req.ip}`, 30, HOUR, "Too many tries. Please wait a while.");
+  const from = devices.offeredBy(body.data.code);
+  if (!from) throw new HttpError(410, expired);
+  const current = sessionOf(req, res, false);
+  if (current === from) return void res.status(204).end(); // opened on the device that made it
+  if (current && trips.owns(current)) throw new HttpError(409, "This device already has trips of its own. Delete them here first, or open the link in another browser.");
+  if (current) sessions.forget(current);
+  devices.join(body.data.code, newDevice(res));
+  res.status(204).end();
+});
+
+/** For the people running this copy: what's being planned, without chats, diets or notes. */
+app.get("/api/admin/trips", (req, res) => {
+  if (!config.ADMIN_TOKEN) throw new HttpError(404, "There's nothing here.");
+  if (!isOperator(req)) {
+    limit(`admin-ip:${req.ip}`, 10, HOUR, "Too many wrong tries. Please wait an hour.");
+    throw new HttpError(401, "That token isn't right.");
+  }
+  res.json({
+    workspace: config.WORKSPACE,
+    trips: trips.recent(config.WORKSPACE, 200).map((t) => ({
+      id: t.id,
+      title: t.title,
+      destination: t.destination,
+      startDate: t.startDate,
+      endDate: t.endDate,
+      travellers: t.party.adults + t.party.children,
+      total: totals(t).total,
+      currency: t.currency,
+      booked: t.booked.length,
+      bookings: bookingSteps(t).length,
+    })),
+  });
 });
 
 app.post("/api/messages", (req, res) => {
@@ -232,6 +299,7 @@ app.post("/api/trips/:id/ops", (req, res) => {
   const body = OpBody.safeParse(req.body);
   if (!body.success) throw new HttpError(400, "That change wasn't valid.");
   const { id, owner, trip } = owned(req, res);
+  notReplanning(id);
   if ("undo" in body.data) {
     const restored = trips.undo(id);
     if (!restored) throw new HttpError(409, "There's nothing left to undo.");
@@ -253,16 +321,24 @@ app.post("/api/trips/:id/alternatives", async (req, res) => {
   if (!canPlan) throw new HttpError(503, "Live planning isn't set up on this server yet.");
   const { id, owner, trip } = owned(req, res);
   limit(`alt:${owner}`, 20, HOUR, "That's a lot of searching. Please try again in a little while.");
+  notReplanning(id);
   const { dayId, itemId, request } = body.data;
+  let found;
+  let photos;
   try {
-    const found = await findAlternatives(new Anthropic(), trip, dayId, itemId, request, () => {});
-    const photos = await photosForPlaces(found);
-    const next = { ...addAlternatives(trip, dayId, itemId, found), photos: { ...trip.photos, ...photos } };
-    trips.save(next, owner);
-    res.json({ trip: next, undoable: trips.undoable(id) });
+    found = await findAlternatives(new Anthropic(), trip, dayId, itemId, request, () => {});
+    photos = await photosForPlaces(found);
   } catch (err) {
     throw new HttpError(502, friendly(err));
   }
+  // The search takes a while, so add what it found to the trip as it is now, not as it was when it started.
+  const latest = trips.get(id)?.trip;
+  if (!latest) throw new HttpError(404, "That trip was deleted, so I stopped.");
+  notReplanning(id);
+  if (!latest.days.some((d) => d.id === dayId && d.items.some((i) => i.id === itemId))) throw new HttpError(409, "That stop is no longer in the plan.");
+  const next = { ...addAlternatives(latest, dayId, itemId, found), photos: { ...latest.photos, ...photos } };
+  trips.save(next, owner);
+  res.json({ trip: next, undoable: trips.undoable(id) });
 });
 
 /** Lets someone a trip was shared with make their own editable copy. */
@@ -307,10 +383,12 @@ app.post("/api/trips/:id/promote", (req, res) => {
   const body = PromoteBody.safeParse(req.body);
   if (!body.success) throw new HttpError(400, "That change wasn't valid.");
   const { id, owner, trip } = owned(req, res);
+  notReplanning(id);
+  notReplanning(body.data.versionId);
   const alt = trips.get(body.data.versionId);
   if (!alt || alt.owner !== owner || alt.trip.versionOf !== id) throw new HttpError(409, "That version has changed. Refresh to see the latest.");
   const [main, old] = promoteVersion(trip, alt.trip);
-  tx(() => {
+  durable(() => {
     trips.save(main, owner, false);
     trips.save(old, owner, false);
   });

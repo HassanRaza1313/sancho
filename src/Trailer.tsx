@@ -1,6 +1,6 @@
 import { Pause, Play, Ticket, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { daysUntil } from "../shared/engine.ts";
+import { daysUntil, moments } from "../shared/engine.ts";
 import type { Clip, Photo, Trip } from "../shared/types.ts";
 import { Credit, Picture } from "./Picture.tsx";
 
@@ -24,13 +24,12 @@ export function Trailer({ trip, onClose, onBook }: { trip: Trip; onClose: () => 
   const dialog = useRef<HTMLDialogElement>(null);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
-  const items = trip.days.flatMap((d) => d.items);
   const slides: Slide[] = [
     { id: "hero", line: trip.title, sub: trip.summary, photo: trip.photos.hero, clip: trip.clips.hero },
-    ...trip.highlights.map((h) => ({
+    ...moments(trip).map((h) => ({
       id: h.itemId,
       line: h.moment,
-      sub: `${h.when} · ${items.find((i) => i.id === h.itemId)?.title ?? ""}`,
+      sub: `${h.when} · ${h.item.title}`,
       photo: trip.photos[h.itemId],
       clip: trip.clips[h.itemId],
     })),

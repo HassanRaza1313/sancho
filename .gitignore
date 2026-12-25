@@ -5,3 +5,5 @@ data
 .impeccable/review
 .impeccable/live
 .impeccable/hook.cache.json
+test-results
+playwright-report
