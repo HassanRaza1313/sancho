@@ -23,6 +23,8 @@ To plan a trip, the relevant parts are sent to:
 | Frankfurter | Exchange rates | Currency codes |
 | Unsplash, Pexels | Photos and trailer video clips | Place names. Photos and clips load directly from them, so they see the visitor's IP address. Clips only load when the traveller opens the trailer, and never with Save-Data or reduced motion on |
 
+**The people running a copy** can switch on an operator page listing trips: title, destination, dates, number of people, cost and how much is booked. It shows no chats, diets or notes. The privacy sheet tells travellers when it's on. If you switch it on, say so in your own notice.
+
 No analytics, advertising or tracking services are used inside Sancho.
 
 **Booking links** open the provider's own site, such as Booking.com or Aviasales. Links carry the search details needed to pre-fill it, such as the city, dates and party size. If the operator has set partner IDs, the link also carries the operator's ID, which identifies the operator and not the traveller. The provider may set its own cookies to credit the booking, under its own privacy policy. Nothing is sent until the traveller opens a link.
@@ -39,5 +41,6 @@ Everything is encrypted at rest with AES-256-GCM.
 ## Traveller controls
 
 - **Delete trip** erases a trip, its history and any ideas made from it immediately.
-- **Privacy, then "Erase everything about me"** deletes the session, the conversation and every trip it made, and clears the cookie.
+- **Use on another device** makes a one-time link that lets a second device into the same session. Both can then change and erase everything. The link lasts 10 minutes and works once.
+- **Privacy, then "Erase everything about me"** stops any plan in progress and deletes the session, the conversation and every trip it made, and clears the cookie. It applies to every device that shares the session.
 - Anyone with a trip's link can view it, but only its creator can change or delete it.

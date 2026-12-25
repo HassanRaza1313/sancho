@@ -72,12 +72,14 @@ Booking sites sell you one room at a time and leave the planning to you. AI chat
 **Booking**
 - Every booking from leaving home to getting back, in the order it happens, with progress and a total.
 - Links open with dates and party filled in, and only the next booking gets the bright button.
-- Optional partner IDs earn commission. Any link found elsewhere stays as a second option.
+- Optional partner IDs or your own booking links earn commission. Any link found elsewhere stays as a second option.
+- A tick belongs to the booking, not the slot: change the hotel and the new one shows as not booked yet.
 - Sancho never takes payment, so travellers pay each provider directly.
 
 **Sharing and privacy**
 - "Send to your group" shares a read-only link. Viewers can tap "Make it mine" to get their own copy.
 - No accounts. A private cookie identifies the traveller, who can delete a trip or erase everything with one tap.
+- "Use on another device" makes a one-time link, good for 10 minutes, that opens the same chat and trips on another phone or laptop.
 - Chats, trips and cached searches are encrypted at rest.
 
 **Experience**
@@ -87,7 +89,7 @@ Booking sites sell you one room at a time and leave the planning to you. AI chat
 
 ## Try it
 
-**In your browser:** the [live demo](https://hassanraza1313.github.io/sancho/) runs the sample Lisbon trip with no keys. Swap stops, compare the ready-made idea, watch the trailer and see the booking list. Live planning needs the server below.
+**In your browser:** the [live demo](https://hassanraza1313.github.io/sancho/) runs a sample trip from Lisbon to Porto with no keys. Swap stops, follow the route, compare the ready-made idea, watch the trailer and see the booking list. Live planning needs the server below.
 
 **On your machine** (Node 22.13 or later):
 
@@ -128,10 +130,27 @@ Join each partner programme once and paste its ID into `.env`. Links are then bu
 | `BOOKING_AFFILIATE_ID` | Every hotel opens on Booking.com with the hotel, dates and party filled in |
 | `AGODA_AFFILIATE_ID` | Agoda links the planner finds carry your ID |
 | `GETYOURGUIDE_PARTNER_ID` | Ticketed sights open on GetYourGuide, searched by place and city |
-| `TRAVELPAYOUTS_MARKER` | Flights open on Aviasales with route and date filled in |
+| `TRAVELPAYOUTS_MARKER` | Flights open on Aviasales with route, date, cabin, adults and children filled in |
+
+**Trains, buses, or your own booking system.** For any partner without a built-in ID, set a link with placeholders. It comes first for that kind of booking:
+
+| Setting | Placeholders it can use |
+| --- | --- |
+| `LINK_FLIGHT` | `{from}` `{to}` `{fromCode}` `{toCode}` `{date}` |
+| `LINK_TRAIN`, `LINK_BUS` | `{from}` `{to}` `{date}` |
+| `LINK_STAY` | `{name}` `{city}` `{checkIn}` `{checkOut}` |
+| `LINK_TICKET` | `{name}` `{city}` `{date}` |
+
+All of them can also use `{adults}` and `{children}`. For example, an agency's own hotel search:
+
+```
+LINK_STAY=https://book.example-agency.com/hotels?city={city}&in={checkIn}&out={checkOut}&adults={adults}
+```
+
+Partner networks often wrap the real address inside their own, such as `https://tp.media/r?marker=…&u=https%3A%2F%2F…`. Paste the link your partner generates, swap in the placeholders, and Sancho encodes the values correctly. If a booking lacks a detail the link needs, the usual link is used instead.
 
 - **Rankings stay neutral.** IDs only change the Book link, never which option is recommended.
-- **Disclosure is automatic.** The booking list says links can earn a commission whenever any ID is set.
+- **Disclosure is automatic.** The booking list says links can earn a commission whenever any ID or link is set.
 - **Commission is tracked by the partner,** and reported in each programme's own dashboard.
 - **The GitHub Pages demo never earns.** It doesn't read `.env`.
 
@@ -144,8 +163,12 @@ Agencies and companies can run their own copy with no code changes:
 | `BRAND_NAME` | Replaces "Sancho" in the app, the browser tab and the planner's voice |
 | `BRAND_ACCENT` | Your accent colour as a hex value, e.g. `#ffb800` |
 | `WORKSPACE` | A tag stored on every trip, so several brands can later share one server without a data migration |
+| `LINK_…` | Sends bookings to your own booking system. See [Earning on bookings](#earning-on-bookings) |
+| `ADMIN_TOKEN` | Opens `/admin`: this workspace's newest 200 trips with dates, people, cost and how much is booked. At least 24 characters |
 
-**Why booking happens on provider sites.** Selling a flight and hotel together in one checkout can make you the legal organiser of a package holiday, liable for the whole trip, under the EU's package-travel rules (the UK adds ATOL). An agency that already holds those licences can plug its own booking supplier into the booking list later.
+The operator page never shows chats, diets or notes, and the privacy sheet tells travellers it exists whenever it's on.
+
+**Why booking happens on provider sites.** Selling a flight and hotel together in one checkout can make you the legal organiser of a package holiday, liable for the whole trip, under the EU's package-travel rules (the UK adds ATOL). An agency that already holds those licences can point the booking list at its own booking system with the `LINK_…` settings.
 
 ## Run it in production
 
@@ -201,6 +224,8 @@ Welcome, Chat, Plan  ──► /api/messages ──► job queue ──► intak
 | --- | --- |
 | `GET /api/status` | Whether live planning is on, plus brand and partner IDs (all public) |
 | `GET /api/session`, `POST /api/session/reset`, `DELETE /api/session` | Restore, restart, or erase everything |
+| `POST /api/session/handover`, `POST /api/session/join` | Make a one-time link for another device, or use one |
+| `GET /api/admin/trips` | The operator's list of trips. Needs `ADMIN_TOKEN` as a bearer token |
 | `POST /api/messages` | Send a message; returns a job id |
 | `GET /api/jobs/:id/events` | Stream a job's progress |
 | `GET /api/trips/:id` | View a trip (anyone with the link) |
@@ -230,14 +255,15 @@ See [SECURITY.md](SECURITY.md) for the threat model and an operator checklist, a
 | --- | --- |
 | `shared/types.ts` | Every data shape, validated with Zod |
 | `shared/engine.ts` | Checks, edits, totals, versions and the booking list |
-| `shared/sampleTrip.ts` | The keyless Lisbon demo trip |
+| `shared/sampleRoute.ts`, `shared/sampleTrip.ts` | The keyless Lisbon to Porto demo, and the Lisbon weekend it builds on |
 | `server/index.ts` | Routes, ownership, versions and error handling |
 | `server/agent.ts` | The planning agent and provenance rules |
 | `server/intake.ts` | The question card |
 | `server/tools.ts` | Flights, hotels, maps, weather and money |
 | `server/photos.ts` | Photos and trailer clips |
 | `server/jobs.ts`, `server/store.ts`, `server/security.ts`, `server/config.ts` | Background work, storage, security and settings |
-| `src/` | The React app: `App`, `Chat`, `Plan`, `SwapSheet`, `Versions`, `Trailer` |
+| `src/` | The React app: `App`, `Chat`, `Plan`, `SwapSheet`, `Versions`, `Trailer`, `Handover`, `Admin` |
+| `e2e/` | Whole journeys, through the real server and in a browser |
 
 ## Develop
 
@@ -248,18 +274,29 @@ npm test
 ```
 
 ```bash
-npm run build
+npm run test:journeys
 ```
 
-- **Tests:** they run on Node's built-in test runner against an in-memory database, and cover the engine, the store, jobs, config, the agent's provenance rules and photo selection.
+```bash
+npm run test:browser
+```
+
+The browser tests need Chromium once: `npx playwright install chromium`.
+
+- **`npm test`:** fast unit tests for the engine, store, jobs, config, provenance rules and photo selection.
+- **`npm run test:journeys`:** starts the real server in production mode and walks through whole journeys over HTTP: planning, editing, ideas, sharing, handover, erasing mid-plan.
+- **`npm run test:browser`:** builds the app and does the same in Chromium at laptop and phone sizes, with the strict security policy on.
+- **What's real:** everything except Anthropic's API. `e2e/fakeAnthropic.ts` stands in for it and behaves like a fallible planner, so the tests prove Sancho catches bad plans. They don't measure how good Claude's plans are.
+- **CI:** every pull request runs all three, then builds the Docker image, starts it and checks its data survives a restart.
 - **Demo deploys:** `.github/workflows/pages.yml` tests, builds and publishes the keyless demo on every push to `main`. Set **Settings → Pages → Source** to **GitHub Actions** once.
 
 ## Known limits
 
 - The planner's live runs depend on your API keys and on the free tiers' limits. Prices are quotes at search time or labelled estimates, never guarantees.
-- Children aren't included in the Aviasales flight link, so families add them on its page.
-- Trains and buses link to a search rather than a partner.
-- The keyless demo trip covers one city, so the route strip appears only on live multi-city plans.
+- Trains and buses link to a web search until you set `LINK_TRAIN` or `LINK_BUS`.
+- Agoda has no built-in search link, because its search needs an internal city number. Use `LINK_STAY` with a link from your Agoda account.
+- Booking.com asks for children's ages on its own page, because Sancho doesn't collect them.
+- A device that already has trips can't join another device's session, so nothing gets buried.
 - One server with SQLite comfortably handles thousands of travellers. See [Architecture](docs/ARCHITECTURE.md) for moving to Postgres and a shared queue.
 
 ## Credits

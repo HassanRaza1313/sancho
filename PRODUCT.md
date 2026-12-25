@@ -37,8 +37,9 @@ One chat that hands over to one living plan. Phone: chat and plan are two views 
 - Open-source, self-hostable product for individuals and companies. The repo holds no keys and no photo files, only links. A keyless demo also runs on a static host.
 - No sign-up by design: a private cookie identifies the traveller, shared links are read-only, and travellers can erase everything themselves.
 - Prices are quotes at search time or labelled estimates, never guarantees.
-- Revenue: optional partner IDs add commission to booking links, disclosed beside the links. Companies can run their own copy under their own name and accent colour.
-- No accounts, payments or in-app booking in version 1.
+- Revenue: optional partner IDs add commission to booking links, disclosed beside the links. Companies can run their own copy under their own name and accent colour, send bookings to their own booking system, and see a list of planned trips without chats or diets.
+- No accounts, by choice: a one-time link carries a session to another device without asking for a name, email or password.
+- No payments or in-app booking in version 1.
 
 ## Brand Commitments
 

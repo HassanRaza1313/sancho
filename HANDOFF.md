@@ -33,15 +33,16 @@ The founding rule is **"the model proposes, code verifies"**:
 | Area | State |
 | --- | --- |
 | Engine, checks, edits | Done, unit-tested |
-| Intake and planner agent | Done. Provenance rules unit-tested. **No end-to-end run with real keys yet** |
+| Intake and planner agent | Done. Runs end to end over the real SDK against a stand-in for Anthropic's API. **No run with a real key yet**, so the quality of Claude's plans is unmeasured |
 | Multi-city routes, pins, move | Done, unit-tested. UI checked on desktop and phone |
-| Versions (ideas, compare, promote) | Done. Store and engine tested. UI checked with the sample's ready-made idea. **Live "Try an idea" not run end to end** |
+| Versions (ideas, compare, promote) | Done. Store and engine tested. Trying, comparing, promoting and deleting ideas are covered by journey and browser tests |
 | Trailer | Done. Checked in the browser with photos. **Pexels clip search not called** (no key here); file selection is unit-tested with mocked responses |
-| Booking list and partner links | Done, unit-tested. **Link formats for Aviasales and GetYourGuide are from public examples**, not official docs |
+| Booking list and partner links | Done, unit-tested. Aviasales' format matches Travelpayouts' own guide. **GetYourGuide's is from public examples** |
+| Agency links (`LINK_…`), operator page, device handover | Done, covered by journey and browser tests |
 | White-label settings | Done. Not tested with a custom brand in the browser |
 | Security hardening | Done and attack-tested earlier (cross-site write 403, non-JSON 415, stranger edit 403, forged op 400, oversize 413, `__Host-` cookie) |
-| Docker image | Written. **Never built here** (no Docker on the dev machine) |
-| Tests | 57 passing (`npm test`) |
+| Docker image | CI builds it, checks it refuses to start unsafely, runs it as a non-root user, and checks data survives a restart |
+| Tests | 64 unit (`npm test`), 13 journeys over HTTP (`npm run test:journeys`), 8 browser journeys at 2 sizes (`npm run test:browser`). CI runs all of them on every pull request |
 | GitHub Pages demo | Deploys on every push to `main`, verified live |
 
 ## 3. Running it
@@ -120,7 +121,11 @@ shared engine         routes         stored events      tools: web search, SerpA
    - Promoting swaps the contents of the two plans and keeps their ids, so a shared link keeps pointing at whichever plan was chosen. It also clears undo history on both, so ⌘Z can't half-undo a swap.
    - Deleting the main plan deletes its ideas.
 6. **Intake limits in code.** `MAX_ROUNDS = 2` is enforced after the model replies, not only in the prompt.
-7. **Media never blocks planning.** `collectMedia` fetches photos and clips in parallel after the plan is ready. A failed lookup never fails a plan.
+7. **Erasing always wins.** Work running for an erased session stops at its next step and saves nothing. Emitting an event for a job that no longer exists throws, which is what stops it.
+8. **Ticks follow the booking.** `stillBooked` keeps a tick only while the hotel, dates, journey or ticket is the same one.
+9. **No accounts, by choice.** Instead of sign-in, a one-time link adds a second device to the session (`devices` and `handovers` tables). It asks for no name, email or password, so there is nothing to leak or reset.
+10. **Agency links instead of supplier code.** An agency's booking system is one `LINK_…` setting. A real supplier API can come later, once there's a contract to build against.
+11. **Media never blocks planning.** `collectMedia` fetches photos and clips in parallel after the plan is ready. A failed lookup never fails a plan.
 
 ## 5. Data model essentials (`shared/types.ts`)
 
@@ -145,6 +150,9 @@ shared engine         routes         stored events      tools: web search, SerpA
 - `promoteVersion`.
 - `bookingSteps`: journey order, plus the partner-link choice through `pick`.
 - `withAffiliate`: tags only exact partner domains.
+- `fillLink`: fills an operator's link, encoding twice inside a wrapped address.
+- `stillBooked`: which ticks survive an edit.
+- `moments`: the highlights whose stops are still in the plan.
 - `diffTrips`: plain-language change lists.
 
 ## 6. Configuration
@@ -156,11 +164,11 @@ Every setting is in `.env.example` with comments, and validated by Zod in `serve
 | Required for planning | `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) |
 | Free data | `SERPAPI_KEY`, `GEOAPIFY_KEY`, `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY` |
 | Security | `DATA_KEY` (32 bytes, base64), `PUBLIC_ORIGIN`, `TRUST_PROXY` |
-| Commission | `BOOKING_AFFILIATE_ID`, `AGODA_AFFILIATE_ID`, `GETYOURGUIDE_PARTNER_ID`, `TRAVELPAYOUTS_MARKER` |
-| Brand | `BRAND_NAME`, `BRAND_ACCENT`, `WORKSPACE` |
+| Commission | `BOOKING_AFFILIATE_ID`, `AGODA_AFFILIATE_ID`, `GETYOURGUIDE_PARTNER_ID`, `TRAVELPAYOUTS_MARKER`, `LINK_FLIGHT`, `LINK_TRAIN`, `LINK_BUS`, `LINK_STAY`, `LINK_TICKET` |
+| Brand and operators | `BRAND_NAME`, `BRAND_ACCENT`, `WORKSPACE`, `ADMIN_TOKEN` |
 | Capacity | `MAX_CONCURRENT_PLANS` (4), `MESSAGES_PER_HOUR` (30), `MESSAGES_PER_DAY` (1000), `HOST`, `PORT`, `DATA_DIR` |
 
-- `/api/status` exposes only public values: live on or off, brand, and partner IDs.
+- `/api/status` exposes only public values: live on or off, brand, partner IDs and links, and whether the operator page is on. Never put a secret in a `LINK_…` setting.
 - The brand accent is applied through the CSSOM, which the strict CSP allows. It overrides `--sun`.
 
 ## 7. Product and design rules to keep
@@ -197,35 +205,31 @@ These were decided with the owner and should not be undone casually.
 **Self-hosting:**
 - `docker compose up -d`, behind any HTTPS reverse proxy.
 - The image is built in two stages, runs as a non-root user, has a `/healthz` health check, and keeps data in the `sancho-data` volume.
-- Never built on the dev machine, so build it once before relying on it.
+- CI builds and starts it on every pull request.
 
 **What isn't in the repository:** `.env` (API keys and `DATA_KEY`) and `data/` (the local database). Never commit either. A new developer makes their own `.env` with `npm run setup` and brings their own API keys.
 
 ## 9. Known gaps and risks
 
-1. **No end-to-end run of live planning.** That covers intake, planning, chat edits, "Try an idea" and "Something else" with a real Anthropic key. Do this first.
-2. **Partner link formats are unconfirmed.** Aviasales (`/search/LON1604LIS2?marker=`) and GetYourGuide (`/s/?q=`) come from public examples. Click one of each with real IDs, then confirm bookings show in each programme's dashboard.
-3. **Aviasales counts adults only** in the route code, so families add children on its site. Marked with a `shortcut:` comment in `bookingSteps`.
-4. **Trains and buses earn nothing.** They link to a Google search, because Travelpayouts' train partners need a programme number per brand.
-5. **Agoda has no link builder.** Only Agoda links the planner finds get tagged.
-6. **The sample trip covers one city,** so the demo never shows the route strip or the multi-city checks. A multi-city sample would make a better portfolio piece.
-7. **No end-to-end test of the version routes** (`/versions`, `/promote`). The underlying store and engine are unit-tested.
-8. **Open-Meteo's free API is non-commercial.** Commercial deployments need its paid plan.
-9. **The Amadeus Self-Service APIs shut down in July 2026,** so don't plan around them. For in-app booking later, the candidates are Duffel (flights, about $3 an order plus 1% on some fares, from a third-party snapshot) and LiteAPI (hotels, set your own margin).
-10. **Scale.** One server with SQLite is fine for thousands of travellers. The growth path is in `docs/ARCHITECTURE.md`: Postgres, a shared queue, Redis, a CDN.
+1. **No run with a real Anthropic key.** The journey tests prove the plumbing and the checks, not how good Claude's plans are, what they cost or how long they take. Do this first.
+2. **Commission isn't confirmed.** Click one link of each kind with real partner IDs, then check bookings show in each programme's dashboard.
+3. **Photo and clip lookups with real keys** are only tested against recorded shapes.
+4. **Agoda has no link builder.** Its search needs an internal city number: a text search was tried in December 2026 and lands on its homepage. Use `LINK_STAY` with a link from an Agoda account.
+5. **Trains and buses earn nothing until `LINK_TRAIN` or `LINK_BUS` is set,** because Travelpayouts' programmes need a number per brand and per account.
+6. **Joining from a device that already has trips is refused** rather than merged.
+7. **Open-Meteo's free API is non-commercial.** Commercial deployments need its paid plan.
+8. **The Amadeus Self-Service APIs shut down in July 2026,** so don't plan around them. For in-app booking later, the candidates are Duffel (flights, about $3 an order plus 1% on some fares, from a third-party snapshot) and LiteAPI (hotels, set your own margin).
+9. **Scale.** One server with SQLite is fine for thousands of travellers. The growth path is in `docs/ARCHITECTURE.md`: Postgres, a shared queue, Redis, a CDN.
 
 ## 10. Suggested next steps, in order
 
-1. Run live planning end to end with real keys, including a multi-city trip (e.g. "10 days in Japan, must see Tokyo and Kyoto"), an idea and a promote.
-2. Build the Docker image once and run it behind a proxy.
+Each of these needs an account, a key or a contract, so it's for whoever owns the project:
+
+1. Add a real `ANTHROPIC_API_KEY` and plan a few trips, including a multi-city one (e.g. "10 days in Japan, must see Tokyo and Kyoto"), an idea and a promote. Note the cost and time of each.
+2. Put the Docker image behind an HTTPS proxy on a real server.
 3. Sign up to Travelpayouts and the Booking.com affiliate programme, set the IDs and verify tracking.
-4. Add a multi-city sample trip to the demo.
-5. Add partner links for trains and buses, and an Agoda link builder.
-6. Include children in the flight link, through the Travelpayouts search API.
-7. For licensing:
-   - A booking-supplier adapter per booking row, for agencies with their own contracts.
-   - An admin view that lists trips by `workspace`.
-   - Optional accounts.
+4. Add `LINK_TRAIN` and `LINK_BUS` from those accounts.
+5. With an agency signed up, replace its `LINK_…` settings with its supplier's API if it wants booking inside the app.
 
 ## 11. Gotchas from development
 
@@ -241,7 +245,8 @@ These were decided with the owner and should not be undone casually.
 | --- | --- |
 | `shared/types.ts` | Zod schemas for everything |
 | `shared/engine.ts` | Checks, edits, totals, stats, versions, booking list, partner links |
-| `shared/sampleTrip.ts` | Keyless Lisbon sample, synthetic hotels and prices, real photos |
+| `shared/sampleRoute.ts` | The public demo: Lisbon to Porto, synthetic hotels and prices, real photos |
+| `shared/sampleTrip.ts` | The Lisbon weekend it builds on, and most unit tests' fixture |
 | `server/index.ts` | Routes, ownership, versions, promote, errors, static serving |
 | `server/agent.ts` | Planner agent loop, system prompt, provenance, `revisePlan`, `findAlternatives` |
 | `server/intake.ts` | Question card with structured output |
@@ -255,6 +260,11 @@ These were decided with the owner and should not be undone casually.
 | `src/Plan.tsx` | Hero, moments, route strip, budget, checks, tabs, booking list |
 | `src/Versions.tsx` | Version bar, idea sheet, compare sheet |
 | `src/Trailer.tsx` | Stories-style trailer with clip and data rules |
+| `src/Handover.tsx` | The one-time link for another device, and the question asked before joining |
+| `src/Admin.tsx` | The operator page at `/admin`, loaded only there |
+| `e2e/fakeAnthropic.ts` | Stands in for Anthropic's API, and gets things wrong on purpose |
+| `e2e/journey.test.ts`, `e2e/sancho.spec.ts` | Journeys over HTTP, and in a browser |
+| `.github/workflows/ci.yml` | Tests and the Docker check, on every pull request |
 | `src/SwapSheet.tsx` | Swap, find alternatives, pin, move, remove |
 | `src/Chat.tsx`, `src/Picture.tsx`, `src/Privacy.tsx` | Welcome and chat, responsive images, privacy sheet |
 | `src/styles.css` | Tokens, components, dark mode, responsive and reduced-motion rules |

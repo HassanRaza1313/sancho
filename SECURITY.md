@@ -15,6 +15,10 @@ Please report security issues privately through GitHub's **Report a vulnerabilit
 | Invented ratings or scarcity | Same provenance rule; unsourced ratings are stripped and prices marked as estimates | `stripUnverified()` |
 | Cross-site request forgery | Writes must be JSON from our own origin, and the cookie is `SameSite=Lax` | `sameOriginWrites()` in `server/security.ts` |
 | Session theft | Random 256-bit token in an `HttpOnly`, `Secure`, `__Host-` cookie that page scripts can't read. Only its SHA-256 hash is stored | `sessionOf()` |
+| Being tricked into someone else's session | A handover link asks first and says to accept only your own. It works once, for 10 minutes, travels after the `#` so servers never log it, and is stored only as a hash | `/api/session/join` in `server/index.ts` |
+| Guessing the operator token | At least 24 characters, compared in constant time, and wrong guesses are cut off after 10 an hour per address | `isOperator()` in `server/security.ts` |
+| A trip's details steering a booking link | Operator links must name a fixed https site; values are always encoded, never part of the address | `link()` in `server/config.ts`, `fillLink()` in `shared/engine.ts` |
+| Erased data coming back | Erasing stops any plan in progress, and nothing from it is saved | `startJob()` in `server/jobs.ts` |
 | Cross-site scripting | React escapes all text; links must be `http(s)`; a strict Content-Security-Policy blocks inline and third-party scripts, and allows video only from `videos.pexels.com` | `securityHeaders()` |
 | Partner IDs leaking to, or being abused by, a lookalike site | An ID is added only when the link's host is that partner's own domain or a subdomain of it | `withAffiliate()` in `shared/engine.ts` |
 | Clickjacking, sniffing, downgrade | `frame-ancestors 'none'`, `X-Frame-Options`, `nosniff`, HSTS | `securityHeaders()` |
