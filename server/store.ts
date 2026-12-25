@@ -15,6 +15,7 @@ if (file !== ":memory:") mkdirSync(config.DATA_DIR, { recursive: true });
 const db = new DatabaseSync(file);
 db.exec(`
   PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL; -- see durable()
   PRAGMA busy_timeout = 5000;
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL, seen INTEGER NOT NULL);
@@ -27,10 +28,11 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS events (
     job TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE, seq INTEGER NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY (job, seq));
+  CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE);
+  CREATE TABLE IF NOT EXISTS handovers (code TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE, expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS hits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, resets INTEGER NOT NULL);
 `);
-// Which business a trip belongs to, so one server can later host several agencies without a data migration.
 // workspace: which business a trip belongs to, so one server can later host several agencies without a migration.
 // version_of: links "what if" versions to their main plan. Ids only, nothing personal.
 const columns = (db.prepare("PRAGMA table_info(trips)").all() as { name: string }[]).map((c) => c.name);
@@ -77,6 +79,21 @@ export function tx<T>(work: () => T): T {
   }
 }
 
+/**
+ * A transaction that is on disk before it returns, for anything a traveller would miss after a power cut. Everything
+ * else (progress events, counters, "last seen") commits without waiting for the disk, because each wait holds up
+ * every other traveller. A power cut can lose the last of those, but can't damage the database either way.
+ */
+export function durable<T>(work: () => T): T {
+  if (depth) return work();
+  db.exec("PRAGMA synchronous = FULL");
+  try {
+    return tx(work);
+  } finally {
+    db.exec("PRAGMA synchronous = NORMAL");
+  }
+}
+
 function outermost<T>(work: () => T): T {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -106,10 +123,32 @@ export const sessions = {
   touch: (id: string) => db.prepare("UPDATE sessions SET seen = ? WHERE id = ?").run(Date.now(), id),
   /** Erases the session and every trip it owns. */
   forget: (id: string) =>
-    tx(() => {
+    durable(() => {
       db.prepare("DELETE FROM trips WHERE owner = ?").run(id);
       db.prepare("DELETE FROM jobs WHERE owner = ?").run(id);
       db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    }),
+};
+
+/** Other devices that share a session. Each keeps its own cookie; codes and cookies are stored only as hashes. */
+export const devices = {
+  owner: (id: string) => (db.prepare("SELECT owner FROM devices WHERE id = ?").get(id) as { owner: string } | undefined)?.owner,
+  offer: (owner: string, code: string, ttlMs: number) =>
+    tx(() => {
+      db.prepare("DELETE FROM handovers WHERE owner = ?").run(owner); // only the newest link works
+      db.prepare("INSERT INTO handovers (code, owner, expires) VALUES (?, ?, ?)").run(hashToken(code), owner, Date.now() + ttlMs);
+    }),
+  /** Who a code would join, without using it up. */
+  offeredBy: (code: string) =>
+    (db.prepare("SELECT owner FROM handovers WHERE code = ? AND expires > ?").get(hashToken(code), Date.now()) as { owner: string } | undefined)?.owner,
+  /** Uses up a code and lets the device with this id into its session. */
+  join: (code: string, id: string) =>
+    tx(() => {
+      const owner = devices.offeredBy(code);
+      if (!owner) return false;
+      db.prepare("DELETE FROM handovers WHERE code = ?").run(hashToken(code));
+      db.prepare("INSERT INTO devices (id, owner) VALUES (?, ?)").run(id, owner);
+      return true;
     }),
 };
 
@@ -123,7 +162,7 @@ export const trips = {
   },
   /** Saves a new version, keeping the previous one so the change can be undone. */
   save(trip: Trip, owner: string, history = true) {
-    tx(() => {
+    durable(() => {
       const previous = db.prepare("SELECT data FROM trips WHERE id = ?").get(trip.id) as { data: string } | undefined;
       if (!history) db.prepare("DELETE FROM versions WHERE trip = ?").run(trip.id);
       else if (previous) {
@@ -135,10 +174,15 @@ export const trips = {
         .run(trip.id, owner, seal(trip, `trip:${trip.id}`), expiresFor(trip), config.WORKSPACE, trip.versionOf ?? null);
     });
   },
+  owns: (owner: string) => Boolean(db.prepare("SELECT 1 FROM trips WHERE owner = ? LIMIT 1").get(owner)),
+  /** The newest main plans in this workspace, for the people running it. */
+  recent: (workspace: string, limit: number) =>
+    (db.prepare("SELECT id, data FROM trips WHERE workspace = ? AND version_of IS NULL ORDER BY rowid DESC LIMIT ?").all(workspace, limit) as { id: string; data: string }[])
+      .map((r) => Trip.parse(unseal(r.data, `trip:${r.id}`))),
   undoable: (id: string) => (db.prepare("SELECT COUNT(*) AS n FROM versions WHERE trip = ?").get(id) as { n: number }).n,
   /** Restores the version before the last change, or returns null when there's nothing to undo. */
   undo(id: string) {
-    return tx(() => {
+    return durable(() => {
       const last = db.prepare("SELECT seq, data FROM versions WHERE trip = ? ORDER BY seq DESC LIMIT 1").get(id) as { seq: number; data: string } | undefined;
       if (!last) return null;
       db.prepare("UPDATE trips SET data = ? WHERE id = ?").run(last.data, id);
@@ -149,7 +193,7 @@ export const trips = {
   /** The "what if" versions of a main plan, oldest first. */
   versionsOf: (id: string) => (db.prepare("SELECT id FROM trips WHERE version_of = ? ORDER BY rowid").all(id) as { id: string }[]).map((r) => r.id),
   /** Deleting a main plan takes its versions with it. */
-  delete: (id: string) => db.prepare("DELETE FROM trips WHERE id = ? OR version_of = ?").run(id, id),
+  delete: (id: string) => durable(() => db.prepare("DELETE FROM trips WHERE id = ? OR version_of = ?").run(id, id)),
 };
 
 export const jobs = {
@@ -160,7 +204,9 @@ export const jobs = {
   active: (owner: string) =>
     (db.prepare("SELECT id FROM jobs WHERE owner = ? AND status != 'done' ORDER BY created DESC LIMIT 1").get(owner) as { id: string } | undefined)?.id,
   unfinished: () => (db.prepare("SELECT id FROM jobs WHERE status != 'done'").all() as { id: string }[]).map((r) => r.id),
+  /** Returns null once the job has been erased, so work still running for it knows to stop. */
   append(job: string, event: unknown) {
+    if (!jobs.owner(job)) return null;
     const { next } = db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM events WHERE job = ?").get(job) as { next: number };
     db.prepare("INSERT INTO events (job, seq, data) VALUES (?, ?, ?)").run(job, next, seal(event, `event:${job}:${next}`));
     return next;
@@ -205,6 +251,7 @@ export function sweep(now = Date.now()) {
   db.prepare("DELETE FROM jobs WHERE created < ? AND status = 'done'").run(now - DAY);
   db.prepare("DELETE FROM cache WHERE expires < ?").run(now);
   db.prepare("DELETE FROM hits WHERE resets < ?").run(now);
+  db.prepare("DELETE FROM handovers WHERE expires < ?").run(now);
 }
 
 export const close = () => db.close();

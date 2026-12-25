@@ -1,10 +1,11 @@
-import { AlertTriangle, BedDouble, CalendarClock, Check, CheckCircle2, CloudSun, Copy, ExternalLink, Pin, Plane, Play, Send, Star, Ticket, Trash2, Undo2 } from "lucide-react";
+import { AlertTriangle, BedDouble, Bus, CalendarClock, Car, Check, CheckCircle2, CloudSun, Copy, ExternalLink, Pin, Plane, Play, Send, Ship, Star, Ticket, TrainFront, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   audit,
   bookingSteps,
   cityOf,
   daysUntil,
+  moments,
   money,
   selectHotel,
   route,
@@ -32,7 +33,12 @@ const TABS: { id: PlanTab; label: string }[] = [
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const dayName = (date: string) => new Date(`${date}T12:00`).toLocaleDateString("en", { weekday: "short", day: "numeric", month: "short" });
 const city = (trip: Trip) => trip.destination.split(",")[0];
-const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, "");
+/** The site a link ends up on. Partner links pass through a tracking address and carry the real one inside. */
+const hostOf = (raw: string): string => {
+  const url = new URL(raw);
+  const inner = [...url.searchParams.values()].find((v) => /^https?:\/\//.test(v) && URL.canParse(v));
+  return inner ? hostOf(inner) : url.hostname.replace(/^www\./, "");
+};
 
 const ago = (iso: string) => {
   const hours = Math.round((Date.now() - Date.parse(iso)) / 3_600_000);
@@ -87,19 +93,19 @@ function Hero({ trip, onWatch }: { trip: Trip; onWatch: () => void }) {
 }
 
 function Moments({ trip }: { trip: Trip }) {
-  const items = trip.days.flatMap((d) => d.items);
+  const best = moments(trip);
+  if (!best.length) return null;
   return (
     <section className="moments-wrap" aria-label="The best bits">
       <ul className="moments">
-        {trip.highlights.map((h) => {
-          const item = items.find((it) => it.id === h.itemId);
+        {best.map((h) => {
           const photo = trip.photos[h.itemId];
           return (
             <li key={h.itemId} className="moment">
-              <Picture photo={photo} sizes="(max-width: 899px) 78vw, 320px" eager fallback={<span className={`poster poster-${item ? labelFor(item).kind : "stay"}`} />} />
+              <Picture photo={photo} sizes="(max-width: 899px) 78vw, 320px" eager fallback={<span className={`poster poster-${labelFor(h.item).kind}`} />} />
               <div>
                 <p className="moment-line">{h.moment}</p>
-                <p className="moment-when">{h.when}{item ? ` · ${item.title}` : ""}</p>
+                <p className="moment-when">{h.when} · {h.item.title}</p>
                 <Credit photo={photo} />
               </div>
             </li>
@@ -377,27 +383,29 @@ function Transport({ trip, canEdit, onChange }: Edit) {
 }
 
 const KIND_ICON = { transport: Plane, stay: BedDouble, ticket: Ticket };
+const MODE_ICON = { flight: Plane, train: TrainFront, bus: Bus, car: Car, ferry: Ship };
 
 function Book({ trip, canEdit, onChange }: Edit) {
-  const steps = bookingSteps(trip, site.affiliates);
+  const steps = bookingSteps(trip, site.affiliates, site.links);
   const left = steps.filter((s) => !trip.booked.includes(s.id));
   const all = steps.reduce((n, s) => n + s.cost, 0);
   const estimated = steps.some((s) => s.basis === "estimate");
-  const earns = Object.values(site.affiliates).some(Boolean);
+  const booked = steps.length - left.length;
+  const earns = [site.affiliates, site.links].some((s) => Object.values(s).some(Boolean));
   const heading = !left.length
     ? `You're going to ${city(trip)}!`
-    : trip.booked.length
+    : booked
       ? `${left.length} more and it's all yours`
       : `${steps.length} ${steps.length === 1 ? "booking" : "bookings"}, home and back`;
   return (
     <section className="choices">
       <h2>{heading}</h2>
       <p className="book-progress">
-        <span>{trip.booked.length} of {steps.length} booked</span>
+        <span>{booked} of {steps.length} booked</span>
         <span>{estimated && "≈ "}{money(all, trip.currency)} in all</span>
       </p>
       <svg className="meter" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden>
-        <rect className="meter-sight" width={steps.length ? (trip.booked.length / steps.length) * 100 : 0} height="4" />
+        <rect className="meter-sight" width={steps.length ? (booked / steps.length) * 100 : 0} height="4" />
       </svg>
       <p className="choices-note">
         Everything you need, in the order it happens. Fares move fastest, so start with the journeys. Each link opens with your dates filled in, and you pay each provider directly.
@@ -406,7 +414,7 @@ function Book({ trip, canEdit, onChange }: Edit) {
       <ol className="book-list">
         {steps.map((s) => {
           const done = trip.booked.includes(s.id);
-          const Icon = KIND_ICON[s.kind];
+          const Icon = s.mode ? MODE_ICON[s.mode] : KIND_ICON[s.kind];
           return (
             <li key={s.id} className={done ? "book done" : "book"}>
               <label>

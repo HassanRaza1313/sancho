@@ -146,6 +146,13 @@ export const route = (trip: Trip) =>
 export const cityOf = (trip: Trip, day: Day) =>
   day.city ?? trip.stays.find((s) => s.checkIn <= day.date && day.date < s.checkOut)?.city ?? trip.stays.at(-1)?.city ?? trip.destination;
 
+/** The highlights still in the plan, each with its stop. One whose stop was swapped or removed no longer happens. */
+export const moments = (trip: Trip) =>
+  trip.highlights.flatMap((h) => {
+    const item = trip.days.flatMap((d) => d.items).find((i) => i.id === h.itemId);
+    return item ? [{ ...h, item }] : [];
+  });
+
 /** The numbers that tell two versions of a trip apart. */
 export function stats(trip: Trip) {
   const legMin = trip.legs.reduce((n, l) => {
@@ -165,10 +172,11 @@ export function stats(trip: Trip) {
 
 /** Makes `alt` the main plan. Ids stay put, so the shared link always shows whichever plan was chosen. */
 export function promoteVersion(main: Trip, alt: Trip): [Trip, Trip] {
-  const keep = (t: Trip) => ({ id: t.id, versionOf: t.versionOf, booked: t.booked });
+  const keep = (t: Trip) => ({ id: t.id, versionOf: t.versionOf });
+  const ticks = (plan: Trip, other: Trip) => [...new Set([...plan.booked, ...stillBooked(other, plan)])];
   return [
-    { ...alt, ...keep(main), label: alt.label },
-    { ...main, ...keep(alt), label: main.label ?? "First plan" },
+    { ...alt, ...keep(main), booked: ticks(alt, main), label: alt.label },
+    { ...main, ...keep(alt), booked: ticks(main, alt), label: main.label ?? "First plan" },
   ];
 }
 
@@ -352,6 +360,7 @@ export function diffTrips(before: Trip, after: Trip) {
 export type BookingStep = {
   id: string;
   kind: "transport" | "stay" | "ticket";
+  mode?: TransportOption["mode"];
   title: string;
   detail: string;
   when: string;
@@ -395,30 +404,74 @@ function pick(found: string | undefined, partner: string | undefined, fallback: 
   return { url: found ?? fallback };
 }
 
+/**
+ * An operator's own booking links, such as an agency's booking system or a train partner's deep link. Each is a web
+ * address with {placeholders}. They come first when set, because the operator chose them.
+ */
+export const LINK_FIELDS = {
+  flight: ["from", "to", "fromCode", "toCode", "date", "adults", "children"],
+  train: ["from", "to", "date", "adults", "children"],
+  bus: ["from", "to", "date", "adults", "children"],
+  stay: ["name", "city", "checkIn", "checkOut", "adults", "children"],
+  ticket: ["name", "city", "date", "adults", "children"],
+} as const;
+export type LinkTemplates = { [K in keyof typeof LINK_FIELDS]?: string };
+
+/** Fills a template, or returns undefined when this booking lacks something it needs, so the usual link is used. */
+export function fillLink(template: string | undefined, values: Record<string, string | number | undefined>) {
+  if (!template) return;
+  let missing = false;
+  const url = template.replace(/\{(\w+)\}/g, (_all, name: string, at: number) => {
+    const value = values[name];
+    if (value === undefined || value === "") missing = true;
+    const encoded = encodeURIComponent(String(value));
+    // Partner links often carry the real address inside a parameter, already encoded once, so it needs encoding again.
+    const parameter = template.slice(0, at).split(/[?&]/).at(-1)!;
+    return /=https?%3A%2F%2F/i.test(parameter) ? encodeURIComponent(encoded) : encoded;
+  });
+  return missing ? undefined : url;
+}
+
+/** Aviasales search code: route, day and month, cabin letter, then adults and children as single digits. */
+function aviasalesSearch(leg: Trip["legs"][number], option: TransportOption, party: Trip["party"]) {
+  if (option.mode !== "flight" || !leg.fromCode || !leg.toCode) return;
+  const cabin = /business/i.test(option.travelClass) ? "c" : /first/i.test(option.travelClass) ? "f" : "";
+  const adults = Math.min(9, party.adults);
+  const children = Math.min(6, 9 - adults, party.children);
+  return `https://www.aviasales.com/search/${leg.fromCode}${ddmm(option.depart)}${leg.toCode}${cabin}${adults}${children || ""}`;
+}
+
+const TIMED = "Timed entry";
 const ddmm = (date: string) => date.slice(8, 10) + date.slice(5, 7);
 
 /** Every booking from leaving home to getting back, in the order they happen. */
-export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] {
+export function bookingSteps(trip: Trip, ids: AffiliateIds = {}, links: LinkTemplates = {}): BookingStep[] {
+  const { adults, children } = trip.party;
+  const party = `${adults} ${adults === 1 ? "adult" : "adults"}${children ? ` ${children} ${children === 1 ? "child" : "children"}` : ""}`;
+  /** The operator's own link first, with the provider's page kept beside it. */
+  const best = (template: string | undefined, values: Parameters<typeof fillLink>[1], found: string | undefined, usual: () => ReturnType<typeof pick>) => {
+    const own = fillLink(template, { ...values, adults, children });
+    return own ? { url: own, ownUrl: found } : usual();
+  };
   const search = (q: string) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
   const steps: BookingStep[] = [
     ...trip.legs.map((l): BookingStep => {
       const o = selectedOption(l);
       const day = o.depart.slice(0, 10);
-      // shortcut: Aviasales' route code counts adults only, so children are added on its page; use the Travelpayouts search API to price families exactly.
-      const aviasales = o.mode === "flight" && ids.travelpayouts && l.fromCode && l.toCode
-        ? `https://www.aviasales.com/search/${l.fromCode}${ddmm(day)}${l.toCode}${Math.min(9, trip.party.adults)}`
-        : undefined;
+      const aviasales = ids.travelpayouts ? aviasalesSearch(l, o, trip.party) : undefined;
+      const template = o.mode === "flight" || o.mode === "train" || o.mode === "bus" ? links[o.mode] : undefined;
       const fallback = o.mode === "flight"
-        ? `https://www.google.com/travel/flights?q=${encodeURIComponent(`flights ${l.from} to ${l.to} ${day}`)}`
+        ? `https://www.google.com/travel/flights?q=${encodeURIComponent(`flights ${l.from} to ${l.to} ${day} ${party}`)}`
         : search(`${o.carrier} ${o.mode} ${l.from} to ${l.to} ${day} tickets`);
       return {
         id: l.id,
         kind: "transport",
+        mode: o.mode,
         title: `${l.from} → ${l.to}`,
         detail: `${o.carrier} ${o.mode}, ${o.travelClass}`,
         when: o.depart,
         cost: o.price,
-        ...pick(o.bookUrl, aviasales, fallback, ids),
+        ...best(template, { from: l.from, to: l.to, fromCode: l.fromCode, toCode: l.toCode, date: day }, o.bookUrl, () => pick(o.bookUrl, aviasales, fallback, ids)),
         basis: o.priceBasis,
       };
     }),
@@ -431,9 +484,9 @@ export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] 
         kind: "stay",
         title: h.name,
         detail: `${nights(s)} ${nights(s) === 1 ? "night" : "nights"} in ${s.city}`,
-        when: `${s.checkIn}T15:00`,
+        when: [`${s.checkIn}T15:00`, ...trip.legs.map((l) => selectedOption(l).arrive).filter((a) => a.startsWith(s.checkIn))].sort().at(-1)!, // after the journey there
         cost: h.nightly * nights(s),
-        ...pick(h.bookUrl, ids.booking ? booking : undefined, booking, ids),
+        ...best(links.stay, { name: h.name, city: s.city, checkIn: s.checkIn, checkOut: s.checkOut }, h.bookUrl, () => pick(h.bookUrl, ids.booking ? booking : undefined, booking, ids)),
         basis: h.priceBasis,
       };
     }),
@@ -446,10 +499,10 @@ export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] 
             id: i.id,
             kind: "ticket",
             title: i.title,
-            detail: i.fixed ? "Timed entry" : "Tickets",
+            detail: i.fixed ? TIMED : "Tickets",
             when: `${d.date}T${i.start}`,
             cost: i.cost,
-            ...pick(i.bookUrl, gyg, i.sourceUrl ?? search(`${i.title} tickets`), ids),
+            ...best(links.ticket, { name: i.title, city: cityOf(trip, d), date: d.date }, i.bookUrl, () => pick(i.bookUrl, gyg, i.sourceUrl ?? search(`${i.title} tickets`), ids)),
             basis: i.priceBasis,
           };
         }),
@@ -458,8 +511,21 @@ export function bookingSteps(trip: Trip, ids: AffiliateIds = {}): BookingStep[] 
   return steps.sort((a, b) => a.when.localeCompare(b.when));
 }
 
+/** Which of `before`'s bookings are the very same booking in `after`: same hotel and nights, same journey, same ticket. */
+export function stillBooked(before: Trip, after: Trip) {
+  const keys = (trip: Trip) =>
+    new Map(bookingSteps(trip).map((s) => [s.id, [s.title, s.detail, s.kind === "transport" || s.detail === TIMED ? s.when : s.when.slice(0, 10)].join("|")]));
+  const [was, now] = [keys(before), keys(after)];
+  return before.booked.filter((id) => was.has(id) && was.get(id) === now.get(id));
+}
+
 /** One entry point for every edit, shared by the browser (instant feedback) and the server (the source of truth). */
 export function applyOp(trip: Trip, op: Op): { trip: Trip; change: Change | null } {
+  const result = applyEdit(trip, op);
+  return op.op === "booked" ? result : { ...result, trip: { ...result.trip, booked: stillBooked(trip, result.trip) } };
+}
+
+function applyEdit(trip: Trip, op: Op): { trip: Trip; change: Change | null } {
   switch (op.op) {
     case "swap":
       return swapItem(trip, op.dayId, op.itemId, op.altId);

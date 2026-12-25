@@ -10,6 +10,9 @@ const listeners = new Map<string, Set<Listener>>();
 const waiting: (() => void)[] = [];
 let running = 0;
 
+/** Thrown into work whose traveller has erased their data, so it stops at once and saves nothing. */
+class Erased extends Error {}
+
 /**
  * Runs `work` in the background so a plan survives a locked phone or a reload.
  * Every event is stored, so a reconnecting browser replays what it missed.
@@ -20,18 +23,22 @@ export function startJob(owner: string, work: (emit: Emit) => Promise<void>, onE
   jobs.create(id, owner);
   const emit: Emit = (event) => {
     const seq = jobs.append(id, event);
+    if (seq === null) throw new Erased();
     for (const listener of listeners.get(id) ?? []) listener(seq, event);
   };
   const run = async () => {
     running++;
     jobs.status(id, "running");
     try {
-      await work(emit);
-    } catch (err) {
-      emit({ type: "error", text: onError(err) });
-    } finally {
-      emit({ type: "done" });
+      try {
+        await work(emit);
+      } catch (err) {
+        if (!(err instanceof Erased) && jobs.owner(id)) emit({ type: "error", text: onError(err) });
+      }
+      if (jobs.owner(id)) emit({ type: "done" });
+      else for (const listener of listeners.get(id) ?? []) listener(0, { type: "done" }); // another tab may still be watching
       jobs.status(id, "done");
+    } finally {
       running--;
       waiting.shift()?.();
     }

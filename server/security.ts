@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.ts";
-import { hashToken, sessions } from "./store.ts";
+import { devices, hashToken, sessions } from "./store.ts";
 
 // The __Host- prefix makes browsers refuse the cookie unless it is Secure, host-only and on path /.
 const COOKIE = config.production ? "__Host-sancho" : "sancho";
@@ -69,18 +69,31 @@ function readCookie(req: Request) {
 export function sessionOf(req: Request, res: Response, create: boolean): string | null {
   const token = readCookie(req);
   if (token && /^[\w-]{43}$/.test(token)) {
-    const id = hashToken(token);
+    const device = hashToken(token);
+    const id = devices.owner(device) ?? device;
     if (sessions.exists(id)) {
       sessions.touch(id);
       return id;
     }
   }
   if (!create) return null;
-  const fresh = randomBytes(32).toString("base64url");
-  res.append("Set-Cookie", `${COOKIE}=${fresh}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${MONTH_SECONDS}${config.production ? "; Secure" : ""}`);
-  const id = hashToken(fresh);
+  const id = newDevice(res);
   sessions.save(id, { turns: [], rounds: 0 });
   return id;
+}
+
+/** Gives this browser a fresh private cookie and returns the id it is stored under. */
+export function newDevice(res: Response) {
+  const fresh = randomBytes(32).toString("base64url");
+  res.append("Set-Cookie", `${COOKIE}=${fresh}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${MONTH_SECONDS}${config.production ? "; Secure" : ""}`);
+  return hashToken(fresh);
+}
+
+/** Compares hashes, so the time taken says nothing about how much of the token was right. */
+export function isOperator(req: Request) {
+  if (!config.ADMIN_TOKEN) return false;
+  const digest = (v: string) => createHash("sha256").update(v).digest();
+  return timingSafeEqual(digest(req.get("authorization") ?? ""), digest(`Bearer ${config.ADMIN_TOKEN}`));
 }
 
 export function clearSession(res: Response) {

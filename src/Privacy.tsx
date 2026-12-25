@@ -1,5 +1,6 @@
 import { ShieldCheck, X } from "lucide-react";
 import { useRef } from "react";
+import { site } from "./api.ts";
 
 /** Plain-language privacy, one tap away, with a real "erase everything" control. */
 export function Privacy({ onForget, className }: { onForget?: () => void; className?: string }) {
@@ -20,6 +21,7 @@ export function Privacy({ onForget, className }: { onForget?: () => void; classN
           <li>To plan, I share what you tell me with the services that do the work: Anthropic (planning), SerpApi (fares and hotels), Geoapify (maps), Open-Meteo (weather), Frankfurter (exchange rates), and Unsplash or Pexels (photos). Photos load straight from those sites.</li>
           <li>I never take payments. You book directly with each provider.</li>
           <li>Anyone with a trip's link can view it, but only you can change it.</li>
+          {site.operatorView && <li>The people who run this copy of {site.brand.name} can see a list of trips: title, dates, number of people, cost and how much is booked. They never see our chat there.</li>}
         </ul>
         {onForget && (
           <button

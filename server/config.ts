@@ -1,6 +1,16 @@
 import { z } from "zod";
+import { LINK_FIELDS, type LinkTemplates } from "../shared/engine.ts";
 
 const number = (fallback: number) => z.coerce.number().int().positive().default(fallback);
+
+/** A web address with {placeholders} after its host, so a trip's details can never choose which site a link opens. */
+const link = (kind: keyof LinkTemplates) =>
+  z.string().superRefine((value, ctx) => {
+    const fields = LINK_FIELDS[kind] as readonly string[];
+    if (!/^https:\/\/[^/?#{}]+[/?]/.test(value)) ctx.addIssue("must start with https:// and a fixed site name, followed by / or ?");
+    const unknown = [...value.matchAll(/\{(\w*)\}/g)].map((m) => m[1]).filter((name) => !fields.includes(name));
+    if (unknown.length) ctx.addIssue(`uses {${unknown.join("}, {")}}, but this link can only use {${fields.join("}, {")}}`);
+  }).optional();
 
 const Env = z.object({
   PORT: number(5180),
@@ -31,6 +41,14 @@ const Env = z.object({
   AGODA_AFFILIATE_ID: z.string().regex(/^\w+$/).optional(),
   GETYOURGUIDE_PARTNER_ID: z.string().regex(/^\w+$/).optional(),
   TRAVELPAYOUTS_MARKER: z.string().regex(/^\d+$/, "is the number at the top right of your Travelpayouts account").optional(),
+  // The operator's own booking links, for an agency's booking system or any partner without a built-in id.
+  LINK_FLIGHT: link("flight"),
+  LINK_TRAIN: link("train"),
+  LINK_BUS: link("bus"),
+  LINK_STAY: link("stay"),
+  LINK_TICKET: link("ticket"),
+  // Opens /admin, a list of this workspace's trips for the people running it. Off unless set.
+  ADMIN_TOKEN: z.string().min(24, "must be at least 24 characters. Use a password manager to make one").optional(),
 });
 
 // A blank line in .env, like `PUBLIC_ORIGIN=`, means "not set", not "set to nothing".
@@ -50,6 +68,9 @@ export const publicConfig = {
   live: canPlan,
   brand: { name: config.BRAND_NAME, accent: config.BRAND_ACCENT ?? null },
   affiliates: { booking: config.BOOKING_AFFILIATE_ID, agoda: config.AGODA_AFFILIATE_ID, getyourguide: config.GETYOURGUIDE_PARTNER_ID, travelpayouts: config.TRAVELPAYOUTS_MARKER },
+  links: { flight: config.LINK_FLIGHT, train: config.LINK_TRAIN, bus: config.LINK_BUS, stay: config.LINK_STAY, ticket: config.LINK_TICKET } satisfies LinkTemplates,
+  /** Travellers are told in the privacy sheet when the people running this copy can list trips. */
+  operatorView: Boolean(config.ADMIN_TOKEN),
 };
 
 /** Production must never run without its safeguards. Returns what's missing, in plain words. */
@@ -69,7 +90,8 @@ export function checklist() {
     row(Boolean(config.GEOAPIFY_KEY), "Real travel times", "add GEOAPIFY_KEY, free"),
     row(Boolean(config.UNSPLASH_ACCESS_KEY || config.PEXELS_API_KEY), "Destination photos", "add UNSPLASH_ACCESS_KEY or PEXELS_API_KEY, free"),
     row(Boolean(config.PEXELS_API_KEY), "Trip trailer video clips", "add PEXELS_API_KEY, free"),
-    row(Object.values(publicConfig.affiliates).some(Boolean), "Booking commission", "add a partner id, see .env.example"),
+    row([publicConfig.affiliates, publicConfig.links].some((s) => Object.values(s).some(Boolean)), "Booking commission", "add a partner id or booking link, see .env.example"),
+    row(Boolean(config.ADMIN_TOKEN), "Operator page at /admin", "optional, add ADMIN_TOKEN"),
     row(Boolean(config.DATA_KEY), "Encryption at rest", "run npm run setup"),
   ].join("\n");
 }

@@ -78,9 +78,13 @@ test("urgency and hotel photos only survive with a traceable source", async () =
   assert.equal((await planTrip(second, "brief", "abc", () => {})).whyNow?.sourceUrl, SOURCE);
 });
 
-test("a highlight must be a stop that's really in the plan", async () => {
+test("highlights must be stops that are really in the plan: strays are dropped, and a plan with none goes back", async () => {
   const dreamy = structuredClone(body);
   dreamy.highlights[0].itemId = "made-up-stop";
+  const kept = await planTrip(fakeClient([submit(dreamy)]).client, "brief", "abc", () => {});
+  assert.deepEqual(kept.highlights, body.highlights.slice(1));
+
+  for (const h of dreamy.highlights) h.itemId = "made-up-stop";
   const { client, requests } = fakeClient([submit(dreamy), submit(body, "t2")]);
   await planTrip(client, "brief", "abc", () => {});
   assert.match(requests[1].messages.at(-1).content[0].content, /must use the id of a stop/);
