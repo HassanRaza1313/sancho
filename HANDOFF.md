@@ -1,10 +1,10 @@
 # Sancho handoff
 
-A complete picture of Sancho 1.0.1 for whoever picks it up next, human or agent. Read the [README](README.md) first for what the product does, then this for its state, the decisions behind it and what to do next.
+A complete picture of Sancho 1.0.2 for whoever picks it up next, human or agent. Read the [README](README.md) first for what the product does, then this for its state, the decisions behind it and what to do next.
 
 - **Repository:** https://github.com/HassanRaza1313/sancho (public, MIT)
 - **Live demo:** https://hassanraza1313.github.io/sancho/ (keyless, static, sample trip only)
-- **Release:** v1.0.1
+- **Release:** v1.0.2 (the app is unchanged since v1.0.0; see [CHANGELOG.md](CHANGELOG.md))
 - **Owner:** Hassan Raza Mahmood
 
 ---
@@ -258,4 +258,4 @@ These were decided with the owner and should not be undone casually.
 | `src/SwapSheet.tsx` | Swap, find alternatives, pin, move, remove |
 | `src/Chat.tsx`, `src/Picture.tsx`, `src/Privacy.tsx` | Welcome and chat, responsive images, privacy sheet |
 | `src/styles.css` | Tokens, components, dark mode, responsive and reduced-motion rules |
-| `README.md`, `HANDOFF.md`, `docs/ARCHITECTURE.md`, `SECURITY.md`, `PRIVACY.md`, `DESIGN.md`, `PRODUCT.md` | Public docs |
+| `README.md`, `HANDOFF.md`, `CHANGELOG.md`, `docs/ARCHITECTURE.md`, `SECURITY.md`, `PRIVACY.md`, `DESIGN.md`, `PRODUCT.md` | Public docs |

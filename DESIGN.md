@@ -18,7 +18,7 @@ Tokens live on `:root` in `src/styles.css`.
 | `--travel` | `#2331d9` | Transport and transfers |
 | `--food` | `#ffc61a` | Meals |
 | `--sight` | `#007a74` | Things to do, passing checks |
-| `--pop` | `#e0007a` | Moved tag, active tab, countdown, focus ring |
+| `--pop` | `#e0007a` | Moved tag, must-see badge, active tab, countdown, focus ring |
 | `--warn` / `--bad` | `#8a5300` / `#b3261e` | Warnings and errors, only where they mean that |
 
 The four label colours mean one thing each, everywhere: on stops, in the budget meter and in its legend.
@@ -40,9 +40,22 @@ Sansita 800 italic for titles and labels, self-hosted. Figtree for everything pe
 - **Label:** an oval with an inset keyline and a slight tilt, coloured by what the stop is.
 - **The swap:** the old stop peels away and its replacement lands. Anything pushed later wears a pink "Moved 20 min" tag, and a toast states the full change beside Undo.
 
+## Versions, route and booking
+
+- **Version bar:** a segmented control like macOS, shown above the plan. The chosen version is a raised white segment.
+- **Compare:** numbers and words only, no photos. A row marks a winner only when one version is strictly best; ties get no tag.
+- **Route strip:** cities joined by arrows, shown only when a trip has more than one.
+- **Booking list:** journey order, icons in the label colours. Only the next thing to book gets the `--sun` button; the rest stay quiet. The commission note sits with the list.
+
+## Trailer
+
+- Full-screen stories: the trip's hero, then its moments, 4.5 seconds each, with progress bars, tap to step, and pause.
+- Phones get the smaller clip and laptops the larger one. With data saver, a 2G connection or reduced motion, it shows photos instead of video.
+- It ends on a cobalt card with the real countdown and one action, "See what to book".
+
 ## Motion
 
-- Custom ease-out curves, and everything under 300ms.
+- Custom ease-out curves, and everything under 300ms. The trailer is the exception: it's a film, not a control.
 - Pressable things scale to 0.97 on press. Hover effects apply only to devices with a mouse.
 - Entrances move but never fade from nothing: content must stay visible if a browser skips the animation.
 - Moods and moments stagger by 45 to 60ms. Reduced-motion settings remove movement.

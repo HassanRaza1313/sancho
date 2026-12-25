@@ -16,11 +16,11 @@ Leisure travellers planning a whole trip: couples, families, friend groups, solo
 
 ## Product Purpose
 
-Turn an open-ended travel wish into a fully executable plan: transport, stays, timed days, food, costs, and a booking checklist. Success is a traveller reaching a plan they trust and clicking through to book.
+Turn an open-ended travel wish into a fully executable plan, for one city or several: transport, stays, timed days, food, costs, and a booking list in journey order. Success is a traveller reaching a plan they trust and clicking through to book.
 
 ## Positioning
 
-The model proposes, code verifies. Every plan passes a deterministic practicality check on time, money, opening hours and diet, and a swap changes only what it must and shows exactly what moved.
+The model proposes, code verifies. Every plan passes a deterministic practicality check on time, money, opening hours and diet, and a swap changes only what it must and shows exactly what moved. Travellers compare whole trips, not single bookings, and commission never changes a recommendation.
 
 ## Operating Context
 
@@ -30,10 +30,14 @@ One chat that hands over to one living plan. Phone: chat and plan are two views 
 
 - Intake asks at most two rounds of tappable questions, then plans on stated assumptions the traveller can edit.
 - Recommendations are shortlists of 4 to 5, never open-ended catalogues, and each must trace to a source seen in this session.
-- Data sources: Claude web search, SerpApi (Google Flights and Hotels, free tier), Geoapify (geocoding and routing, free tier), Open-Meteo, Frankfurter. Photos: Unsplash, with Pexels as backup, both free. Paid data services are out of scope.
+- Trips can cover several cities, with nights split between them and a journey for each hop. Must-sees are pinned and survive re-planning.
+- Versions: a traveller can try up to two ideas beside the main plan, compare all three on numbers, and make any one the plan. Three is the ceiling, to avoid choice overload.
+- Trip trailer: a short preview built only from the traveller's own stops, using real photos and Pexels clips. No AI-generated people or scenery.
+- Data sources: Claude web search, SerpApi (Google Flights and Hotels, free tier), Geoapify (geocoding and routing, free tier), Open-Meteo, Frankfurter. Photos: Unsplash, with Pexels as backup; trailer clips: Pexels. All free. Paid data services are out of scope.
 - Open-source, self-hostable product for individuals and companies. The repo holds no keys and no photo files, only links. A keyless demo also runs on a static host.
 - No sign-up by design: a private cookie identifies the traveller, shared links are read-only, and travellers can erase everything themselves.
 - Prices are quotes at search time or labelled estimates, never guarantees.
+- Revenue: optional partner IDs add commission to booking links, disclosed beside the links. Companies can run their own copy under their own name and accent colour.
 - No accounts, payments or in-app booking in version 1.
 
 ## Brand Commitments
@@ -51,7 +55,8 @@ No customers, testimonials, benchmarks or press exist. None may be implied. Peop
 ## Product Principles
 
 - Value before effort: show a draft plan before asking for more.
-- Curate, don't catalogue: a short ranked list beats endless choice.
+- Curate, don't catalogue: a short ranked list beats endless choice, and three versions beat ten.
+- Neutral advice: what earns commission never affects what is recommended.
 - Never present a guess as a fact: every price and rating shows where it came from.
 - Smallest possible change: a swap never disturbs what it does not have to.
 - The plan must work on the ground: travel time, meals and rest are part of the plan.

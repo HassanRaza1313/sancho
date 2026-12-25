@@ -2,7 +2,7 @@
 
 **Your AI travel buddy. Tell it where you dream of going, answer one quick card, and get a whole trip you can check, compare, change and book.**
 
-[Live demo](https://hassanraza1313.github.io/sancho/) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Design system](DESIGN.md) · [Handoff](HANDOFF.md) · MIT licence
+[Live demo](https://hassanraza1313.github.io/sancho/) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Design system](DESIGN.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md) · MIT licence
 
 Sancho plans the whole journey, from leaving home to getting back: flights, trains or buses, a shortlist of 4 or 5 well-reviewed hotels in each city, timed days of sights and meals that suit your diet, a budget, and a booking list. Then code, not the model, checks that every day actually works.
 

@@ -8,7 +8,7 @@ Browser (React)          Node server (Express)                        Outside se
 Welcome, Chat, Plan  ──► /api/messages ──► job queue ──► intake ──► Anthropic (+ web search)
   EventSource ◄──────── /api/jobs/:id/events     │       planner ──► SerpApi, Geoapify,
   shared engine          /api/trips/:id/ops ──► shared engine        Open-Meteo, Frankfurter
-  (instant edits)                                │       photos  ──► Unsplash, Pexels
+  (instant edits)                                │       media   ──► Unsplash, Pexels
                                                  ▼
                                       SQLite (WAL), encrypted rows
 ```
@@ -42,8 +42,8 @@ Booking.com-scale traffic also needs multi-region deployment and dedicated opera
 | Path | Responsibility |
 | --- | --- |
 | `shared/types.ts` | Every data shape, validated with Zod |
-| `shared/engine.ts` | Trip rules, checks, edits and booking order |
-| `server/index.ts` | HTTP routes, ownership and error handling |
+| `shared/engine.ts` | Trip rules, checks, edits, versions, booking order and partner links |
+| `server/index.ts` | HTTP routes, ownership, versions and error handling |
 | `server/agent.ts` | The planning agent and provenance checks |
 | `server/intake.ts` | The short question card |
 | `server/tools.ts` | Flights, hotels, maps, weather and money |

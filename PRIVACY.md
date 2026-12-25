@@ -23,7 +23,9 @@ To plan a trip, the relevant parts are sent to:
 | Frankfurter | Exchange rates | Currency codes |
 | Unsplash, Pexels | Photos and trailer video clips | Place names. Photos and clips load directly from them, so they see the visitor's IP address. Clips only load when the traveller opens the trailer, and never with Save-Data or reduced motion on |
 
-No analytics, advertising or tracking services are used.
+No analytics, advertising or tracking services are used inside Sancho.
+
+**Booking links** open the provider's own site, such as Booking.com or Aviasales. Links carry the search details needed to pre-fill it, such as the city, dates and party size. If the operator has set partner IDs, the link also carries the operator's ID, which identifies the operator and not the traveller. The provider may set its own cookies to credit the booking, under its own privacy policy. Nothing is sent until the traveller opens a link.
 
 ## How long it's kept
 
@@ -36,6 +38,6 @@ Everything is encrypted at rest with AES-256-GCM.
 
 ## Traveller controls
 
-- **Delete trip** erases a trip and its history immediately.
+- **Delete trip** erases a trip, its history and any ideas made from it immediately.
 - **Privacy, then "Erase everything about me"** deletes the session, the conversation and every trip it made, and clears the cookie.
 - Anyone with a trip's link can view it, but only its creator can change or delete it.

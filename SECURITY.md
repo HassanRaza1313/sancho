@@ -9,13 +9,14 @@ Please report security issues privately through GitHub's **Report a vulnerabilit
 | Threat | Protection | Where |
 | --- | --- | --- |
 | Someone running up your API bill | Per-session, per-IP and daily message limits; a queue caps how many plans run at once | `server/index.ts`, `server/jobs.ts` |
-| Editing or deleting someone else's trip | Every write checks the trip belongs to the caller's session. Shared links are read-only | `owned()` in `server/index.ts` |
+| Editing or deleting someone else's trip | Every write, including starting or promoting a version, checks the trip belongs to the caller's session. Shared links are read-only | `owned()` in `server/index.ts` |
 | A tampered trip, e.g. a phishing link injected through the browser | The server never stores a trip the browser sends. It applies named edits itself with the shared engine | `applyOp()` in `shared/engine.ts` |
 | Prompt injection from web pages | Tools only read. Pages are marked as data in the prompt. Every booking link, rating, hotel photo and urgency claim must trace to a page the agent actually retrieved, or it is removed | `Provenance` in `server/agent.ts` |
 | Invented ratings or scarcity | Same provenance rule; unsourced ratings are stripped and prices marked as estimates | `stripUnverified()` |
 | Cross-site request forgery | Writes must be JSON from our own origin, and the cookie is `SameSite=Lax` | `sameOriginWrites()` in `server/security.ts` |
 | Session theft | Random 256-bit token in an `HttpOnly`, `Secure`, `__Host-` cookie that page scripts can't read. Only its SHA-256 hash is stored | `sessionOf()` |
-| Cross-site scripting | React escapes all text; links must be `http(s)`; a strict Content-Security-Policy blocks inline and third-party scripts | `securityHeaders()` |
+| Cross-site scripting | React escapes all text; links must be `http(s)`; a strict Content-Security-Policy blocks inline and third-party scripts, and allows video only from `videos.pexels.com` | `securityHeaders()` |
+| Partner IDs leaking to, or being abused by, a lookalike site | An ID is added only when the link's host is that partner's own domain or a subdomain of it | `withAffiliate()` in `shared/engine.ts` |
 | Clickjacking, sniffing, downgrade | `frame-ancestors 'none'`, `X-Frame-Options`, `nosniff`, HSTS | `securityHeaders()` |
 | A stolen database file or backup | AES-256-GCM encryption of chats, trips, job events and cached searches, each bound to its own row | `seal()` in `server/store.ts` |
 | Leaking internals in errors or logs | Travellers only ever see messages written for them. Logs are structured and never include chat text or request bodies | `friendly()`, `log()` |
