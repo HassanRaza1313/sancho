@@ -1,10 +1,10 @@
 # Sancho handoff
 
-A complete picture of Sancho 1.0.0 for whoever picks it up next, human or agent. Read the [README](README.md) first for what the product does, then this for its state, the decisions behind it and what to do next.
+A complete picture of Sancho 1.0.1 for whoever picks it up next, human or agent. Read the [README](README.md) first for what the product does, then this for its state, the decisions behind it and what to do next.
 
 - **Repository:** https://github.com/HassanRaza1313/sancho (public, MIT)
 - **Live demo:** https://hassanraza1313.github.io/sancho/ (keyless, static, sample trip only)
-- **Release:** v1.0.0
+- **Release:** v1.0.1
 - **Owner:** Hassan Raza Mahmood
 
 ---
